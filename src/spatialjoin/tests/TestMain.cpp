@@ -1445,6 +1445,14 @@ int main(int, char**) {
     }
 
     {
+      RunStats stats;
+      auto res = fullRun(TEST_DATASET_DIR "/qlever-issue-3995", cfg, &stats);
+
+      TEST(res.find("$a intersects b$") != std::string::npos);
+      TEST(res.find("$b intersects a$") != std::string::npos);
+    }
+
+    {
       // a line which is covered by another line does not overlap it, but a
       // multi geometry with a member identical to that line might
       RunStats stats;
