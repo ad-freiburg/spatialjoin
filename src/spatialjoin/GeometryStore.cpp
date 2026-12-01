@@ -861,7 +861,7 @@ size_t sj::TypedGeometryStore<W>::writePoly(
     }
     ret += (sizeof(int32_t) + sizeof(uint64_t)) * locSize;
 
-    // inner areas, raw values including the flag bits
+    // inner areas (including the flag bits)
     for (const auto& inner : geom.getInners()) {
       double area = inner.rawAreaAndFlags();
       str.write(reinterpret_cast<const char*>(&area), sizeof(double));
@@ -899,11 +899,11 @@ size_t sj::TypedGeometryStore<W>::readLine(
   estSize += sizeof(util::geo::I32Box);
   ret.setBoundingBox(box);
 
-  // length
+  // length (including the flag bits)
   double length = 0;
   str.read(reinterpret_cast<char*>(&length), sizeof(double));
   estSize += sizeof(double);
-  ret.setLength(length);
+  ret.setRawLengthAndFlags(length);
 
   double maxSegLen = 0;
   str.read(reinterpret_cast<char*>(&maxSegLen), sizeof(double));
@@ -946,8 +946,8 @@ size_t sj::TypedGeometryStore<W>::writeLine(
   str.write(reinterpret_cast<const char*>(&box), sizeof(util::geo::I32Box));
   ret += sizeof(util::geo::I32Box);
 
-  // length
-  double length = geom.length();
+  // length (including the flag bits)
+  double length = geom.rawLengthAndFlags();
   str.write(reinterpret_cast<const char*>(&length), sizeof(double));
   ret += sizeof(double);
 
