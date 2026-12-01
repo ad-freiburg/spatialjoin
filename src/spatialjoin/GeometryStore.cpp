@@ -727,11 +727,11 @@ size_t sj::TypedGeometryStore<W>::readPoly(
   estSize += sizeof(double);
   ret.getOuter().setMaxSegLen(maxSegLen);
 
-  // outer area
+  // outer area (including the flag bits)
   double area = 0;
   str.read(reinterpret_cast<char*>(&area), sizeof(double));
   estSize += sizeof(double);
-  ret.getOuter().setArea(area);
+  ret.getOuter().setRawAreaAndFlags(area);
 
   uint32_t sizeOuter = 0;
   str.read(reinterpret_cast<char*>(&sizeOuter), sizeof(uint32_t));
@@ -798,8 +798,10 @@ size_t sj::TypedGeometryStore<W>::readPoly(
                sizeof(util::geo::XSortedTuple<int32_t>) * sizeInner);
       estSize += sizeof(util::geo::XSortedTuple<int32_t>) * sizeInner;
       ret.getInners()[j].setBoundingBox(ret.getInnerBoxes()[j]);
-      ret.getInners()[j].setArea(ret.getInnerAreas()[j]);
     }
+
+    ret.getInners()[j].setRawAreaAndFlags(ret.getInnerAreas()[j]);
+    ret.getInnerAreas()[j] = ret.getInners()[j].area();
   }
 
   return estSize;
@@ -821,8 +823,8 @@ size_t sj::TypedGeometryStore<W>::writePoly(
   str.write(reinterpret_cast<const char*>(&maxSegLen), sizeof(double));
   ret += sizeof(double);
 
-  // outer area
-  double area = geom.getOuter().area();
+  // outer area (including the flag bits)
+  double area = geom.getOuter().rawAreaAndFlags();
   str.write(reinterpret_cast<const char*>(&area), sizeof(double));
   ret += sizeof(double);
 
@@ -859,9 +861,11 @@ size_t sj::TypedGeometryStore<W>::writePoly(
     }
     ret += (sizeof(int32_t) + sizeof(uint64_t)) * locSize;
 
-    // inner areas
-    str.write(reinterpret_cast<const char*>(&geom.getInnerAreas()[0]),
-              sizeof(double) * locSize);
+    // inner areas, raw values including the flag bits
+    for (const auto& inner : geom.getInners()) {
+      double area = inner.rawAreaAndFlags();
+      str.write(reinterpret_cast<const char*>(&area), sizeof(double));
+    }
     ret += sizeof(double) * locSize;
   }
 
