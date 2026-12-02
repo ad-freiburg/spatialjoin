@@ -282,10 +282,11 @@ void sweepEventListTest() {
         100 * PREC, 200 * PREC, 300 * PREC, 400 * PREC);
     testAddBox(
         [](SweepEventList* l, size_t id) {
-          l->add(id, DBox({-1.06, -2.01}, {3.01, 4.06}),
+          l->add(id, DBox({-1.061, -2.013}, {3.011, 4.063}),
                  CRSType::WEB_MERCATOR, 0);
         },
-        -11, -21, 31, 41);
+        std::floor(-1.061 * PREC), std::floor(-2.013 * PREC),
+        std::ceil(3.011 * PREC), std::ceil(4.063 * PREC));
   }
 
   {

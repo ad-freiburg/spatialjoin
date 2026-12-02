@@ -9,7 +9,7 @@
 
 #include "util/geo/Geo.h"
 
-const static int PREC = 10;
+const static int PREC = 50;
 
 namespace sj {
 namespace boxids {
