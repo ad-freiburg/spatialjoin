@@ -742,19 +742,8 @@ size_t sj::TypedGeometryStore<W>::readPoly(
   estSize += sizeof(double);
   ret.getOuter().setRawAreaAndFlags(area);
 
-  uint32_t sizeOuter = 0;
-  str.read(reinterpret_cast<char*>(&sizeOuter), sizeof(uint32_t));
-
-  // TODO: careful, resize initializes entire vector!
-  if (sizeOuter) {
-    ret.getOuter().rawRing().resize(sizeOuter);
-
-    str.read(reinterpret_cast<char*>(&ret.getOuter().rawRing()[0]),
-             sizeof(util::geo::XSortedTuple<int32_t>) * sizeOuter);
-    estSize += sizeof(util::geo::XSortedTuple<int32_t>) * sizeOuter;
-
-    ret.getOuter().setBoundingBox(box);
-  }
+  estSize += readTuples(str, ret.getOuter().rawRing());
+  if (ret.getOuter().rawRing().size()) ret.getOuter().setBoundingBox(box);
 
   uint32_t numInners = 0;
   str.read(reinterpret_cast<char*>(&numInners), sizeof(uint32_t));
@@ -795,17 +784,9 @@ size_t sj::TypedGeometryStore<W>::readPoly(
     ret.getInners()[j].setMaxSegLen(maxSegLen);
     estSize += sizeof(double);
 
-    uint32_t sizeInner = 0;
-    str.read(reinterpret_cast<char*>(&sizeInner), sizeof(uint32_t));
     estSize += sizeof(uint32_t);
-
-    // TODO: careful, resize initializes entire vector!
-    ret.getInners()[j].rawRing().resize(sizeInner);
-
-    if (sizeInner) {
-      str.read(reinterpret_cast<char*>(&ret.getInners()[j].rawRing()[0]),
-               sizeof(util::geo::XSortedTuple<int32_t>) * sizeInner);
-      estSize += sizeof(util::geo::XSortedTuple<int32_t>) * sizeInner;
+    estSize += readTuples(str, ret.getInners()[j].rawRing());
+    if (ret.getInners()[j].rawRing().size()) {
       ret.getInners()[j].setBoundingBox(ret.getInnerBoxes()[j]);
     }
 
@@ -928,20 +909,28 @@ size_t sj::TypedGeometryStore<W>::readLine(
   ret.setFirstPoint(firstPoint);
   ret.setLastPoint(lastPoint);
 
-  uint32_t sizeOuter = 0;
-  str.read(reinterpret_cast<char*>(&sizeOuter), sizeof(uint32_t));
   estSize += sizeof(uint32_t);
-
-  // TODO: careful, resize initializes entire vector!
-  ret.rawLine().resize(sizeOuter);
-
-  if (sizeOuter) {
-    str.read(reinterpret_cast<char*>(&ret.rawLine()[0]),
-             sizeof(util::geo::XSortedTuple<int32_t>) * sizeOuter);
-    estSize += sizeof(util::geo::XSortedTuple<int32_t>) * sizeOuter;
-  }
+  estSize += readTuples(str, ret.rawLine());
 
   return estSize;
+}
+
+// ____________________________________________________________________________
+template <typename W>
+size_t sj::TypedGeometryStore<W>::readTuples(
+    RecordReader& str, std::vector<util::geo::XSortedTuple<int32_t>>& ret) {
+  uint32_t size = 0;
+  str.read(reinterpret_cast<char*>(&size), sizeof(uint32_t));
+
+  // TODO: careful, resize initializes entire vector!
+  ret.resize(size);
+
+  if (size) {
+    str.read(reinterpret_cast<char*>(&ret[0]),
+             sizeof(util::geo::XSortedTuple<int32_t>) * size);
+  }
+
+  return sizeof(util::geo::XSortedTuple<int32_t>) * size;
 }
 
 // ____________________________________________________________________________
