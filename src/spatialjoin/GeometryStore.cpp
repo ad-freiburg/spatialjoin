@@ -592,10 +592,19 @@ sj::TypedGeometryStore<W>::TypedGeometryStore(const std::string& path)
 
 // ____________________________________________________________________________
 template <typename W>
+void sj::TypedGeometryStore<W>::prefetch(size_t off) const {
+  if (_inMemory || _readFd < 0) return;
+#ifdef __unix__
+  posix_fadvise(_readFd, untypedId(off), READ_AHEAD, POSIX_FADV_WILLNEED);
+#else
+  UNUSED(off);
+#endif
+}
+
+// ____________________________________________________________________________
+template <typename W>
 sj::RecordReader sj::TypedGeometryStore<W>::readRecord(size_t off,
                                                        size_t maxLen) const {
-  // first read for header
-  const size_t READ_AHEAD = 4096;
   static thread_local std::vector<char> buf;
   if (buf.size() < READ_AHEAD) buf.resize(READ_AHEAD);
 

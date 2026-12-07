@@ -96,6 +96,7 @@ struct Point {
 };
 
 const static size_t WRITE_BUFF_SIZE = 1024 * 1024 * 4l;
+const static size_t READ_AHEAD = 4096;
 
 // header of the geometries, rawLen is after decompression, atm no compression
 // is used
@@ -159,6 +160,8 @@ class TypedGeometryStore {
   // if true, all geometries are held in memory and must be retrieved via
   // getFromMem()
   bool inMemory() const { return _inMemory; }
+
+  void prefetch(size_t off) const;
 
   std::shared_ptr<W> getFromMem(size_t off) const {
     return _memStore.at(untypedId(off));

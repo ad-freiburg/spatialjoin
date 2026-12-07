@@ -118,6 +118,52 @@ std::shared_ptr<sj::GeomId> GeometryCache::getId(
 
 // _____________________________________________________________________________
 template <typename W>
+void GeometryCache::prefetch(const TypedGeometryStore<W>& store,
+                             const TypedGeometryCache<W>& cache,
+                             size_t off) const {
+  if (store.inMemory()) return;
+
+  size_t cid = off % _cfg.numCacheBuckets;
+
+  {
+    // check whether we already have the geom in cache, if so dont prefetch
+    SharedLock lock(cache.mutexes[cid]);
+    if (cache.idMap[cid].count(off)) return;
+  }
+
+  store.prefetch(off);
+}
+
+// _____________________________________________________________________________
+void GeometryCache::prefetch(size_t id, size_t storeId) const {
+  const auto& store = *_stores.at(storeId);
+  const auto& caches = *_caches.at(storeId);
+  const size_t off = untypedId(id);
+
+  switch (idType(id)) {
+    case POLYGON:
+      prefetch(store.areaStore(), caches.areaCache, off);
+      break;
+    case SIMPLE_POLYGON:
+      prefetch(store.simpleAreaStore(), caches.simpleAreaCache, off);
+      break;
+    case LINE:
+      prefetch(store.lineStore(), caches.lineCache, off);
+      break;
+    case SIMPLE_LINE_RISING:
+    case SIMPLE_LINE_FALLING:
+      prefetch(store.simpleLineStore(), caches.simpleLineCache, off);
+      break;
+    case POINT:
+      prefetch(store.pointStore(), caches.pointCache, off);
+      break;
+    default:
+      break;
+  }
+}
+
+// _____________________________________________________________________________
+template <typename W>
 std::shared_ptr<W> GeometryCache::cache(TypedGeometryCache<W>& cache,
                                         size_t off, W&& val, size_t estSize,
                                         size_t cid) const {
