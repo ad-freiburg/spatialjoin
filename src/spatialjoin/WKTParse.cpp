@@ -180,9 +180,10 @@ void WKTParser::parsePoint(util::geo::DPoint point, size_t id) {
 void WKTParser::parseFd(int fd) {
   std::vector<unsigned char, util::no_init_allocator<unsigned char>> buf(
       READ_BUFF_SIZE);
-  ssize_t len;
+  ssize_t len = 0;
 
-  while ((len = util::readAll(fd, buf.data(), buf.size())) > 0) {
+  while (!_cancelled.load(std::memory_order_relaxed) &&
+         (len = util::readAll(fd, buf.data(), buf.size())) > 0) {
     parse(reinterpret_cast<char*>(buf.data()), len);
   }
 
@@ -222,7 +223,7 @@ void WKTParser::parseGzFile(const std::string& path) {
 #ifndef SPATIALJOIN_NO_ZLIB
   std::vector<unsigned char, util::no_init_allocator<unsigned char>> buf(
       READ_BUFF_SIZE);
-  ssize_t len;
+  ssize_t len = 0;
 
   gzFile f = gzopen(path.c_str(), "r");
   if (f == Z_NULL) {
@@ -230,7 +231,8 @@ void WKTParser::parseGzFile(const std::string& path) {
   }
 
   try {
-    while ((len = util::zreadAll(f, buf.data(), buf.size())) > 0) {
+    while (!_cancelled.load(std::memory_order_relaxed) &&
+           (len = util::zreadAll(f, buf.data(), buf.size())) > 0) {
       parse(reinterpret_cast<char*>(buf.data()), len);
     }
   } catch (...) {
@@ -252,7 +254,7 @@ void WKTParser::parseBz2File(const std::string& path) {
 #ifndef SPATIALJOIN_NO_BZIP2
   std::vector<unsigned char, util::no_init_allocator<unsigned char>> buf(
       READ_BUFF_SIZE);
-  ssize_t len;
+  ssize_t len = 0;
 
   auto fh = fopen(path.c_str(), "r");
   if (!fh) throw std::runtime_error("Could not open input file " + path);
@@ -265,7 +267,8 @@ void WKTParser::parseBz2File(const std::string& path) {
   }
 
   try {
-    while ((len = util::bz2readAll(f, buf.data(), buf.size())) > 0) {
+    while (!_cancelled.load(std::memory_order_relaxed) &&
+           (len = util::bz2readAll(f, buf.data(), buf.size())) > 0) {
       parse(reinterpret_cast<char*>(buf.data()), len);
     }
   } catch (...) {
