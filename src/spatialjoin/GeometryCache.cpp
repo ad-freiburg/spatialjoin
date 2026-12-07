@@ -121,6 +121,11 @@ template <typename W>
 std::shared_ptr<W> GeometryCache::cache(TypedGeometryCache<W>& cache,
                                         size_t off, W&& val, size_t estSize,
                                         size_t cid) const {
+  auto ptr = std::make_shared<W>(std::move(val));
+
+  // elements dropped from the cache
+  std::list<std::pair<size_t, ValEntry<W>>> evicted;
+
   ExclusiveLock lock(cache.mutexes[cid]);
 
   // another thread may have inserted the value while we were reading it,
@@ -147,13 +152,15 @@ std::shared_ptr<W> GeometryCache::cache(TypedGeometryCache<W>& cache,
     }
     cache.valSizes[cid] -= last->second.estimatedSize;
     cache.idMap[cid].erase(last->first);
-    vals.pop_back();
+
+    // dont immediately free, we are still under an exlusive lock here,
+    // freed when evicted is destroyed at the end of this method
+    evicted.splice(evicted.begin(), vals, last);
   }
 
   // push value to front
   vals.emplace_front(std::piecewise_construct, std::forward_as_tuple(off),
-                     std::forward_as_tuple(
-                         estSize, std::make_shared<W>(std::move(val))));
+                     std::forward_as_tuple(estSize, std::move(ptr)));
 
   // increase total estimated size
   cache.valSizes[cid] += estSize;
