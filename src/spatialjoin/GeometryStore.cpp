@@ -818,16 +818,10 @@ size_t sj::TypedGeometryStore<W>::writePoly(
   str.write(reinterpret_cast<const char*>(&area), sizeof(double));
   ret += sizeof(double);
 
-  uint32_t locSize = geom.getOuter().rawRing().size();
-  str.write(reinterpret_cast<const char*>(&locSize), sizeof(uint32_t));
-  if (locSize) {
-    str.write(reinterpret_cast<const char*>(&geom.getOuter().rawRing()[0]),
-              sizeof(util::geo::XSortedTuple<int32_t>) * locSize);
-  }
-  ret += sizeof(uint32_t) + sizeof(util::geo::XSortedTuple<int32_t>) * locSize;
+  ret += writeTuples(geom.getOuter().rawRing(), str);
 
   // geom, inners
-  locSize = geom.getInners().size();
+  uint32_t locSize = geom.getInners().size();
   str.write(reinterpret_cast<const char*>(&locSize), sizeof(uint32_t));
   ret += sizeof(uint32_t);
 
@@ -860,19 +854,11 @@ size_t sj::TypedGeometryStore<W>::writePoly(
   }
 
   for (const auto& inner : geom.getInners()) {
-    locSize = inner.rawRing().size();
     double maxSegLen = inner.getMaxSegLen();
     str.write(reinterpret_cast<const char*>(&maxSegLen), sizeof(double));
     ret += sizeof(double);
 
-    str.write(reinterpret_cast<const char*>(&locSize), sizeof(uint32_t));
-    if (locSize) {
-      str.write(reinterpret_cast<const char*>(&inner.rawRing()[0]),
-                sizeof(util::geo::XSortedTuple<int32_t>) * locSize);
-    }
-
-    ret +=
-        sizeof(uint32_t) + sizeof(util::geo::XSortedTuple<int32_t>) * locSize;
+    ret += writeTuples(inner.rawRing(), str);
   }
 
   return ret;
@@ -959,14 +945,25 @@ size_t sj::TypedGeometryStore<W>::writeLine(
   str.write(reinterpret_cast<const char*>(&lastPoint), sizeof(uint32_t) * 2);
   ret += 2 * sizeof(uint32_t) * 2;
 
-  uint32_t locSize = geom.rawLine().size();
-  str.write(reinterpret_cast<const char*>(&locSize), sizeof(uint32_t));
-  if (locSize)
-    str.write(reinterpret_cast<const char*>(&geom.rawLine()[0]),
-              sizeof(util::geo::XSortedTuple<int32_t>) * locSize);
-  ret += sizeof(uint32_t) + sizeof(util::geo::XSortedTuple<int32_t>) * locSize;
+  ret += writeTuples(geom.rawLine(), str);
 
   return ret;
+}
+
+// ____________________________________________________________________________
+template <typename W>
+size_t sj::TypedGeometryStore<W>::writeTuples(
+    const std::vector<util::geo::XSortedTuple<int32_t>>& tuples,
+    std::ostream& str) {
+  uint32_t size = tuples.size();
+  str.write(reinterpret_cast<const char*>(&size), sizeof(uint32_t));
+
+  if (size) {
+    str.write(reinterpret_cast<const char*>(&tuples[0]),
+              sizeof(util::geo::XSortedTuple<int32_t>) * size);
+  }
+
+  return sizeof(uint32_t) + sizeof(util::geo::XSortedTuple<int32_t>) * size;
 }
 
 // ____________________________________________________________________________

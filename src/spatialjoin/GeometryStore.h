@@ -269,6 +269,10 @@ class TypedGeometryStore {
 
   static size_t readTuples(RecordReader& str,
                            std::vector<util::geo::XSortedTuple<int32_t>>& ret);
+  static size_t writeTuples(
+      const std::vector<util::geo::XSortedTuple<int32_t>>& tuples,
+      std::ostream& str);
+
   static size_t writePoly(const util::geo::I32XSortedPolygon& ret,
                           std::ostream& str);
 
