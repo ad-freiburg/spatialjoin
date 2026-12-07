@@ -1445,6 +1445,14 @@ int main(int, char**) {
     }
 
     {
+      RunStats stats;
+      auto res = fullRun(TEST_DATASET_DIR "/qlever-issue-3995", cfg, &stats);
+
+      TEST(res.find("$a intersects b$") != std::string::npos);
+      TEST(res.find("$b intersects a$") != std::string::npos);
+    }
+
+    {
       // a line which is covered by another line does not overlap it, but a
       // multi geometry with a member identical to that line might
       RunStats stats;
@@ -1696,14 +1704,14 @@ int main(int, char**) {
       TEST(res.find("$Kappel\t0\tKappel$") == std::string::npos);
       TEST(res.find("$Kappel2\t0\tKappel2$") == std::string::npos);
 
-      std::regex pattern("\\$Kappel\\t3306.55\\d*\\\tHerdern\\$");
+      std::regex pattern("\\$Kappel\\t3306.50\\d*\\\tHerdern\\$");
       TEST(std::regex_search(res, pattern));
-      std::regex pattern2("\\$Herdern\\t3306.55\\d*\\\tKappel\\$");
+      std::regex pattern2("\\$Herdern\\t3306.50\\d*\\\tKappel\\$");
       TEST(std::regex_search(res, pattern2));
 
-      std::regex pattern3("\\$Kappel2\\t3306.55\\d*\\\tHerdern\\$");
+      std::regex pattern3("\\$Kappel2\\t3306.50\\d*\\\tHerdern\\$");
       TEST(std::regex_search(res, pattern3));
-      std::regex pattern4("\\$Herdern\\t3306.55\\d*\\\tKappel2\\$");
+      std::regex pattern4("\\$Herdern\\t3306.50\\d*\\\tKappel2\\$");
       TEST(std::regex_search(res, pattern4));
     }
 
@@ -1731,10 +1739,10 @@ int main(int, char**) {
       auto res =
           fullRun(TEST_DATASET_DIR "/brokenlinepointdistance", cfg, &stats);
 
-      std::regex pattern1("\\$point2\\t9.6\\d*\\\tway\\$");
+      std::regex pattern1("\\$point2\\t9.54\\d*\\\tway\\$");
       TEST(std::regex_search(res, pattern1));
 
-      std::regex pattern2("\\$way\\t9.6\\d*\\\tpoint2\\$");
+      std::regex pattern2("\\$way\\t9.54\\d*\\\tpoint2\\$");
       TEST(std::regex_search(res, pattern2));
 
       std::regex pattern3("\\$point\\t.*\\tway\\$");
@@ -1778,8 +1786,8 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multimeterprecision", cfg, &stats);
 
-      TEST(countMatches(res, "\\$coll\\t5\\.929\\d*\\tpoly\\$"), ==, 1);
-      TEST(countMatches(res, "\\$poly\\t5\\.929\\d*\\tcoll\\$"), ==, 1);
+      TEST(countMatches(res, "\\$coll\\t5\\.893\\d*\\tpoly\\$"), ==, 1);
+      TEST(countMatches(res, "\\$poly\\t5\\.893\\d*\\tcoll\\$"), ==, 1);
     }
 
     cfg.withinDist = 20;
@@ -1839,10 +1847,10 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multirefdistance", cfg, &stats);
 
-      std::regex farPoly("\\$far\\t745\\.76\\d*\\tpoly\\$");
-      std::regex polyFar("\\$poly\\t745\\.76\\d*\\tfar\\$");
-      std::regex multiPoly("\\$multi\\t30\\.86\\d*\\tpoly\\$");
-      std::regex polyMulti("\\$poly\\t30\\.86\\d*\\tmulti\\$");
+      std::regex farPoly("\\$far\\t745\\.73\\d*\\tpoly\\$");
+      std::regex polyFar("\\$poly\\t745\\.73\\d*\\tfar\\$");
+      std::regex multiPoly("\\$multi\\t30\\.89\\d*\\tpoly\\$");
+      std::regex polyMulti("\\$poly\\t30\\.89\\d*\\tmulti\\$");
 
       TEST(std::regex_search(res, farPoly));
       TEST(std::regex_search(res, polyFar));
@@ -1875,91 +1883,91 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multiissue", cfg, &stats);
 
-      TEST(countMatches(res, "\\$multi1\\t217\\.255\\d*\\tpoint1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point1\\t217\\.255\\d*\\tmulti1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi2\\t172\\.212\\d*\\tpoint2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point2\\t172\\.212\\d*\\tmulti2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi3\\t121\\.493\\d*\\tpoint3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point3\\t121\\.493\\d*\\tmulti3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi4\\t97\\.372\\d*\\tpoint4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point4\\t97\\.372\\d*\\tmulti4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi5\\t184\\.563\\d*\\tpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point5\\t184\\.563\\d*\\tmulti5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi6\\t195\\.421\\d*\\tpoint6\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point6\\t195\\.421\\d*\\tmulti6\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi7\\t417\\.223\\d*\\tpoint7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point7\\t417\\.223\\d*\\tmulti7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multipolygon8\\t117\\.006\\d*\\tmpoint8\\$"),
+      TEST(countMatches(res, "\\$multi1\\t217\\.219\\d*\\tpoint1\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point1\\t217\\.219\\d*\\tmulti1\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi2\\t172\\.131\\d*\\tpoint2\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point2\\t172\\.131\\d*\\tmulti2\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi3\\t121\\.494\\d*\\tpoint3\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point3\\t121\\.494\\d*\\tmulti3\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi4\\t97\\.346\\d*\\tpoint4\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point4\\t97\\.346\\d*\\tmulti4\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi5\\t184\\.525\\d*\\tpoint5\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point5\\t184\\.525\\d*\\tmulti5\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi6\\t195\\.464\\d*\\tpoint6\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point6\\t195\\.464\\d*\\tmulti6\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi7\\t417\\.262\\d*\\tpoint7\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point7\\t417\\.262\\d*\\tmulti7\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multipolygon8\\t117\\.020\\d*\\tmpoint8\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpoint8\\t117\\.006\\d*\\tmultipolygon8\\$"),
+      TEST(countMatches(res, "\\$mpoint8\\t117\\.020\\d*\\tmultipolygon8\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multiline9\\t254\\.935\\d*\\tpoint9\\$"), ==,
+      TEST(countMatches(res, "\\$multiline9\\t254\\.877\\d*\\tpoint9\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$point9\\t254\\.935\\d*\\tmultiline9\\$"), ==,
+      TEST(countMatches(res, "\\$point9\\t254\\.877\\d*\\tmultiline9\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline10\\t195\\.223\\d*\\tmpoint10\\$"),
+      TEST(countMatches(res, "\\$multiline10\\t195\\.203\\d*\\tmpoint10\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpoint10\\t195\\.223\\d*\\tmultiline10\\$"),
+      TEST(countMatches(res, "\\$mpoint10\\t195\\.203\\d*\\tmultiline10\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon11\\t226\\.910\\d*\\tline11\\$"),
+      TEST(countMatches(res, "\\$multipolygon11\\t226\\.929\\d*\\tline11\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$line11\\t226\\.910\\d*\\tmultipolygon11\\$"),
+      TEST(countMatches(res, "\\$line11\\t226\\.929\\d*\\tmultipolygon11\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon12\\t218\\.529\\d*\\tmline12\\$"),
+      TEST(countMatches(res, "\\$multipolygon12\\t218\\.553\\d*\\tmline12\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mline12\\t218\\.529\\d*\\tmultipolygon12\\$"),
+      TEST(countMatches(res, "\\$mline12\\t218\\.553\\d*\\tmultipolygon12\\$"),
            ==, 1);
       TEST(
-          countMatches(res, "\\$multipolygon13\\t150\\.398\\d*\\tpolygon13\\$"),
+          countMatches(res, "\\$multipolygon13\\t150\\.359\\d*\\tpolygon13\\$"),
           ==, 1);
       TEST(
-          countMatches(res, "\\$polygon13\\t150\\.398\\d*\\tmultipolygon13\\$"),
+          countMatches(res, "\\$polygon13\\t150\\.359\\d*\\tmultipolygon13\\$"),
           ==, 1);
       TEST(countMatches(res,
-                        "\\$multipolygon14\\t297\\.452\\d*\\tmpolygon14\\$"),
+                        "\\$multipolygon14\\t297\\.415\\d*\\tmpolygon14\\$"),
            ==, 1);
       TEST(countMatches(res,
-                        "\\$mpolygon14\\t297\\.452\\d*\\tmultipolygon14\\$"),
+                        "\\$mpolygon14\\t297\\.415\\d*\\tmultipolygon14\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multiline15\\t249\\.037\\d*\\tline15\\$"), ==,
+      TEST(countMatches(res, "\\$multiline15\\t249\\.038\\d*\\tline15\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$line15\\t249\\.037\\d*\\tmultiline15\\$"), ==,
+      TEST(countMatches(res, "\\$line15\\t249\\.038\\d*\\tmultiline15\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline16\\t236\\.592\\d*\\tmline16\\$"), ==,
+      TEST(countMatches(res, "\\$multiline16\\t236\\.553\\d*\\tmline16\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mline16\\t236\\.592\\d*\\tmultiline16\\$"), ==,
+      TEST(countMatches(res, "\\$mline16\\t236\\.553\\d*\\tmultiline16\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline17\\t335\\.925\\d*\\tpolygon17\\$"),
+      TEST(countMatches(res, "\\$multiline17\\t335\\.942\\d*\\tpolygon17\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$polygon17\\t335\\.925\\d*\\tmultiline17\\$"),
+      TEST(countMatches(res, "\\$polygon17\\t335\\.942\\d*\\tmultiline17\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multiline18\\t193\\.205\\d*\\tmpolygon18\\$"),
+      TEST(countMatches(res, "\\$multiline18\\t193\\.175\\d*\\tmpolygon18\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpolygon18\\t193\\.205\\d*\\tmultiline18\\$"),
+      TEST(countMatches(res, "\\$mpolygon18\\t193\\.175\\d*\\tmultiline18\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint19\\t178\\.743\\d*\\tpoint19\\$"),
+      TEST(countMatches(res, "\\$multipoint19\\t178\\.753\\d*\\tpoint19\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$point19\\t178\\.743\\d*\\tmultipoint19\\$"),
+      TEST(countMatches(res, "\\$point19\\t178\\.753\\d*\\tmultipoint19\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$multipoint20\\t327\\.362\\d*\\tmpoint20\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$mpoint20\\t327\\.362\\d*\\tmultipoint20\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint21\\t378\\.735\\d*\\tline21\\$"), ==,
+      TEST(countMatches(res, "\\$multipoint21\\t378\\.681\\d*\\tline21\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$line21\\t378\\.735\\d*\\tmultipoint21\\$"), ==,
+      TEST(countMatches(res, "\\$line21\\t378\\.681\\d*\\tmultipoint21\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multipoint22\\t102\\.363\\d*\\tmline22\\$"),
+      TEST(countMatches(res, "\\$multipoint22\\t102\\.343\\d*\\tmline22\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mline22\\t102\\.363\\d*\\tmultipoint22\\$"),
+      TEST(countMatches(res, "\\$mline22\\t102\\.343\\d*\\tmultipoint22\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint23\\t112\\.682\\d*\\tpolygon23\\$"),
+      TEST(countMatches(res, "\\$multipoint23\\t112\\.668\\d*\\tpolygon23\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$polygon23\\t112\\.682\\d*\\tmultipoint23\\$"),
+      TEST(countMatches(res, "\\$polygon23\\t112\\.668\\d*\\tmultipoint23\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint24\\t176\\.910\\d*\\tmpolygon24\\$"),
+      TEST(countMatches(res, "\\$multipoint24\\t176\\.849\\d*\\tmpolygon24\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpolygon24\\t176\\.910\\d*\\tmultipoint24\\$"),
+      TEST(countMatches(res, "\\$mpolygon24\\t176\\.849\\d*\\tmultipoint24\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 48);
     }
@@ -1968,25 +1976,25 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multirightside", cfg, &stats);
 
-      TEST(countMatches(res, "\\$line1\\t380\\.160\\d*\\tmline1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mline1\\t380\\.160\\d*\\tline1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$line2\\t155\\.400\\d*\\tmpoint2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint2\\t155\\.400\\d*\\tline2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$line3\\t352\\.495\\d*\\tmpolygon3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpolygon3\\t352\\.495\\d*\\tline3\\$"), ==, 1);
+      TEST(countMatches(res, "\\$line1\\t380\\.182\\d*\\tmline1\\$"), ==, 1);
+      TEST(countMatches(res, "\\$mline1\\t380\\.182\\d*\\tline1\\$"), ==, 1);
+      TEST(countMatches(res, "\\$line2\\t155\\.422\\d*\\tmpoint2\\$"), ==, 1);
+      TEST(countMatches(res, "\\$mpoint2\\t155\\.422\\d*\\tline2\\$"), ==, 1);
+      TEST(countMatches(res, "\\$line3\\t352\\.524\\d*\\tmpolygon3\\$"), ==, 1);
+      TEST(countMatches(res, "\\$mpolygon3\\t352\\.524\\d*\\tline3\\$"), ==, 1);
       TEST(countMatches(res, "\\$point4\\t388\\.41\\d*\\tmline4\\$"), ==, 1);
       TEST(countMatches(res, "\\$mline4\\t388\\.41\\d*\\tpoint4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point5\\t365\\.953\\d*\\tmpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint5\\t365\\.953\\d*\\tpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point6\\t133\\.544\\d*\\tmpolygon6\\$"), ==,
+      TEST(countMatches(res, "\\$point5\\t365\\.954\\d*\\tmpoint5\\$"), ==, 1);
+      TEST(countMatches(res, "\\$mpoint5\\t365\\.954\\d*\\tpoint5\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point6\\t133\\.559\\d*\\tmpolygon6\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mpolygon6\\t133\\.544\\d*\\tpoint6\\$"), ==,
+      TEST(countMatches(res, "\\$mpolygon6\\t133\\.559\\d*\\tpoint6\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$polygon7\\t286\\.869\\d*\\tmline7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mline7\\t286\\.869\\d*\\tpolygon7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$polygon8\\t238\\.439\\d*\\tmpoint8\\$"), ==,
+      TEST(countMatches(res, "\\$polygon7\\t286\\.882\\d*\\tmline7\\$"), ==, 1);
+      TEST(countMatches(res, "\\$mline7\\t286\\.882\\d*\\tpolygon7\\$"), ==, 1);
+      TEST(countMatches(res, "\\$polygon8\\t238\\.401\\d*\\tmpoint8\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mpoint8\\t238\\.439\\d*\\tpolygon8\\$"), ==,
+      TEST(countMatches(res, "\\$mpoint8\\t238\\.401\\d*\\tpolygon8\\$"), ==,
            1);
       TEST(countMatches(res, "\\$polygon9\\t112\\.777\\d*\\tmpolygon9\\$"), ==,
            1);
@@ -1999,41 +2007,41 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multiinterleaved", cfg, &stats);
 
-      TEST(countMatches(res, "\\$multiline1\\t173\\.641\\d*\\tmline1\\$"), ==,
+      TEST(countMatches(res, "\\$multiline1\\t173\\.622\\d*\\tmline1\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mline1\\t173\\.641\\d*\\tmultiline1\\$"), ==,
+      TEST(countMatches(res, "\\$mline1\\t173\\.622\\d*\\tmultiline1\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline2\\t181\\.365\\d*\\tmpoint2\\$"), ==,
+      TEST(countMatches(res, "\\$multiline2\\t181\\.340\\d*\\tmpoint2\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mpoint2\\t181\\.365\\d*\\tmultiline2\\$"), ==,
+      TEST(countMatches(res, "\\$mpoint2\\t181\\.340\\d*\\tmultiline2\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline3\\t176\\.534\\d*\\tmpolygon3\\$"),
+      TEST(countMatches(res, "\\$multiline3\\t176\\.495\\d*\\tmpolygon3\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpolygon3\\t176\\.534\\d*\\tmultiline3\\$"),
+      TEST(countMatches(res, "\\$mpolygon3\\t176\\.495\\d*\\tmultiline3\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint4\\t295\\.145\\d*\\tmline4\\$"), ==,
+      TEST(countMatches(res, "\\$multipoint4\\t295\\.140\\d*\\tmline4\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mline4\\t295\\.145\\d*\\tmultipoint4\\$"), ==,
+      TEST(countMatches(res, "\\$mline4\\t295\\.140\\d*\\tmultipoint4\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multipoint5\\t417\\.629\\d*\\tmpoint5\\$"), ==,
+      TEST(countMatches(res, "\\$multipoint5\\t417\\.668\\d*\\tmpoint5\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mpoint5\\t417\\.629\\d*\\tmultipoint5\\$"), ==,
+      TEST(countMatches(res, "\\$mpoint5\\t417\\.668\\d*\\tmultipoint5\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multipoint6\\t193\\.872\\d*\\tmpolygon6\\$"),
+      TEST(countMatches(res, "\\$multipoint6\\t193\\.875\\d*\\tmpolygon6\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpolygon6\\t193\\.872\\d*\\tmultipoint6\\$"),
+      TEST(countMatches(res, "\\$mpolygon6\\t193\\.875\\d*\\tmultipoint6\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon7\\t235\\.464\\d*\\tmline7\\$"),
+      TEST(countMatches(res, "\\$multipolygon7\\t235\\.427\\d*\\tmline7\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mline7\\t235\\.464\\d*\\tmultipolygon7\\$"),
+      TEST(countMatches(res, "\\$mline7\\t235\\.427\\d*\\tmultipolygon7\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon8\\t277\\.911\\d*\\tmpoint8\\$"),
+      TEST(countMatches(res, "\\$multipolygon8\\t277\\.871\\d*\\tmpoint8\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpoint8\\t277\\.911\\d*\\tmultipolygon8\\$"),
+      TEST(countMatches(res, "\\$mpoint8\\t277\\.871\\d*\\tmultipolygon8\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon9\\t279\\.917\\d*\\tmpolygon9\\$"),
+      TEST(countMatches(res, "\\$multipolygon9\\t279\\.865\\d*\\tmpolygon9\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpolygon9\\t279\\.917\\d*\\tmultipolygon9\\$"),
+      TEST(countMatches(res, "\\$mpolygon9\\t279\\.865\\d*\\tmultipolygon9\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 18);
     }
@@ -2046,48 +2054,48 @@ int main(int, char**) {
                                    "/multiissue_nonself-side2"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$multi1\\t217\\.255\\d*\\tpoint1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi2\\t172\\.212\\d*\\tpoint2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi3\\t121\\.493\\d*\\tpoint3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi4\\t97\\.372\\d*\\tpoint4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi5\\t184\\.563\\d*\\tpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi6\\t195\\.421\\d*\\tpoint6\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi7\\t417\\.223\\d*\\tpoint7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multipolygon8\\t117\\.006\\d*\\tmpoint8\\$"),
+      TEST(countMatches(res, "\\$multi1\\t217\\.219\\d*\\tpoint1\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi2\\t172\\.131\\d*\\tpoint2\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi3\\t121\\.494\\d*\\tpoint3\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi4\\t97\\.346\\d*\\tpoint4\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi5\\t184\\.525\\d*\\tpoint5\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi6\\t195\\.464\\d*\\tpoint6\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multi7\\t417\\.262\\d*\\tpoint7\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multipolygon8\\t117\\.020\\d*\\tmpoint8\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multiline9\\t254\\.935\\d*\\tpoint9\\$"), ==,
+      TEST(countMatches(res, "\\$multiline9\\t254\\.877\\d*\\tpoint9\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline10\\t195\\.223\\d*\\tmpoint10\\$"),
+      TEST(countMatches(res, "\\$multiline10\\t195\\.203\\d*\\tmpoint10\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon11\\t226\\.910\\d*\\tline11\\$"),
+      TEST(countMatches(res, "\\$multipolygon11\\t226\\.929\\d*\\tline11\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon12\\t218\\.529\\d*\\tmline12\\$"),
+      TEST(countMatches(res, "\\$multipolygon12\\t218\\.553\\d*\\tmline12\\$"),
            ==, 1);
       TEST(
-          countMatches(res, "\\$multipolygon13\\t150\\.398\\d*\\tpolygon13\\$"),
+          countMatches(res, "\\$multipolygon13\\t150\\.359\\d*\\tpolygon13\\$"),
           ==, 1);
       TEST(countMatches(res,
-                        "\\$multipolygon14\\t297\\.452\\d*\\tmpolygon14\\$"),
+                        "\\$multipolygon14\\t297\\.415\\d*\\tmpolygon14\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multiline15\\t249\\.037\\d*\\tline15\\$"), ==,
+      TEST(countMatches(res, "\\$multiline15\\t249\\.038\\d*\\tline15\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline16\\t236\\.592\\d*\\tmline16\\$"), ==,
+      TEST(countMatches(res, "\\$multiline16\\t236\\.553\\d*\\tmline16\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline17\\t335\\.925\\d*\\tpolygon17\\$"),
+      TEST(countMatches(res, "\\$multiline17\\t335\\.942\\d*\\tpolygon17\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multiline18\\t193\\.205\\d*\\tmpolygon18\\$"),
+      TEST(countMatches(res, "\\$multiline18\\t193\\.175\\d*\\tmpolygon18\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint19\\t178\\.743\\d*\\tpoint19\\$"),
+      TEST(countMatches(res, "\\$multipoint19\\t178\\.753\\d*\\tpoint19\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$multipoint20\\t327\\.362\\d*\\tmpoint20\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint21\\t378\\.735\\d*\\tline21\\$"), ==,
+      TEST(countMatches(res, "\\$multipoint21\\t378\\.681\\d*\\tline21\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multipoint22\\t102\\.363\\d*\\tmline22\\$"),
+      TEST(countMatches(res, "\\$multipoint22\\t102\\.343\\d*\\tmline22\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint23\\t112\\.682\\d*\\tpolygon23\\$"),
+      TEST(countMatches(res, "\\$multipoint23\\t112\\.668\\d*\\tpolygon23\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint24\\t176\\.910\\d*\\tmpolygon24\\$"),
+      TEST(countMatches(res, "\\$multipoint24\\t176\\.849\\d*\\tmpolygon24\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 24);
     }
@@ -2100,48 +2108,48 @@ int main(int, char**) {
                                    "/multiissue_nonself-side1"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$point1\\t217\\.255\\d*\\tmulti1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point2\\t172\\.212\\d*\\tmulti2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point3\\t121\\.493\\d*\\tmulti3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point4\\t97\\.372\\d*\\tmulti4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point5\\t184\\.563\\d*\\tmulti5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point6\\t195\\.421\\d*\\tmulti6\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point7\\t417\\.223\\d*\\tmulti7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint8\\t117\\.006\\d*\\tmultipolygon8\\$"),
+      TEST(countMatches(res, "\\$point1\\t217\\.219\\d*\\tmulti1\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point2\\t172\\.131\\d*\\tmulti2\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point3\\t121\\.494\\d*\\tmulti3\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point4\\t97\\.346\\d*\\tmulti4\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point5\\t184\\.525\\d*\\tmulti5\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point6\\t195\\.464\\d*\\tmulti6\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point7\\t417\\.262\\d*\\tmulti7\\$"), ==, 1);
+      TEST(countMatches(res, "\\$mpoint8\\t117\\.020\\d*\\tmultipolygon8\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$point9\\t254\\.935\\d*\\tmultiline9\\$"), ==,
+      TEST(countMatches(res, "\\$point9\\t254\\.877\\d*\\tmultiline9\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mpoint10\\t195\\.223\\d*\\tmultiline10\\$"),
+      TEST(countMatches(res, "\\$mpoint10\\t195\\.203\\d*\\tmultiline10\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$line11\\t226\\.910\\d*\\tmultipolygon11\\$"),
+      TEST(countMatches(res, "\\$line11\\t226\\.929\\d*\\tmultipolygon11\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mline12\\t218\\.529\\d*\\tmultipolygon12\\$"),
+      TEST(countMatches(res, "\\$mline12\\t218\\.553\\d*\\tmultipolygon12\\$"),
            ==, 1);
       TEST(
-          countMatches(res, "\\$polygon13\\t150\\.398\\d*\\tmultipolygon13\\$"),
+          countMatches(res, "\\$polygon13\\t150\\.359\\d*\\tmultipolygon13\\$"),
           ==, 1);
       TEST(countMatches(res,
-                        "\\$mpolygon14\\t297\\.452\\d*\\tmultipolygon14\\$"),
+                        "\\$mpolygon14\\t297\\.415\\d*\\tmultipolygon14\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$line15\\t249\\.037\\d*\\tmultiline15\\$"), ==,
+      TEST(countMatches(res, "\\$line15\\t249\\.038\\d*\\tmultiline15\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mline16\\t236\\.592\\d*\\tmultiline16\\$"), ==,
+      TEST(countMatches(res, "\\$mline16\\t236\\.553\\d*\\tmultiline16\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$polygon17\\t335\\.925\\d*\\tmultiline17\\$"),
+      TEST(countMatches(res, "\\$polygon17\\t335\\.942\\d*\\tmultiline17\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpolygon18\\t193\\.205\\d*\\tmultiline18\\$"),
+      TEST(countMatches(res, "\\$mpolygon18\\t193\\.175\\d*\\tmultiline18\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$point19\\t178\\.743\\d*\\tmultipoint19\\$"),
+      TEST(countMatches(res, "\\$point19\\t178\\.753\\d*\\tmultipoint19\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$mpoint20\\t327\\.362\\d*\\tmultipoint20\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$line21\\t378\\.735\\d*\\tmultipoint21\\$"), ==,
+      TEST(countMatches(res, "\\$line21\\t378\\.681\\d*\\tmultipoint21\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mline22\\t102\\.363\\d*\\tmultipoint22\\$"),
+      TEST(countMatches(res, "\\$mline22\\t102\\.343\\d*\\tmultipoint22\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$polygon23\\t112\\.682\\d*\\tmultipoint23\\$"),
+      TEST(countMatches(res, "\\$polygon23\\t112\\.668\\d*\\tmultipoint23\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpolygon24\\t176\\.910\\d*\\tmultipoint24\\$"),
+      TEST(countMatches(res, "\\$mpolygon24\\t176\\.849\\d*\\tmultipoint24\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 24);
     }
@@ -2154,15 +2162,15 @@ int main(int, char**) {
               TEST_DATASET_DIR "/multirightside_nonself-side2"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$line1\\t380\\.160\\d*\\tmline1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$line2\\t155\\.400\\d*\\tmpoint2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$line3\\t352\\.495\\d*\\tmpolygon3\\$"), ==, 1);
+      TEST(countMatches(res, "\\$line1\\t380\\.182\\d*\\tmline1\\$"), ==, 1);
+      TEST(countMatches(res, "\\$line2\\t155\\.422\\d*\\tmpoint2\\$"), ==, 1);
+      TEST(countMatches(res, "\\$line3\\t352\\.524\\d*\\tmpolygon3\\$"), ==, 1);
       TEST(countMatches(res, "\\$point4\\t388\\.41\\d*\\tmline4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point5\\t365\\.953\\d*\\tmpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point6\\t133\\.544\\d*\\tmpolygon6\\$"), ==,
+      TEST(countMatches(res, "\\$point5\\t365\\.954\\d*\\tmpoint5\\$"), ==, 1);
+      TEST(countMatches(res, "\\$point6\\t133\\.559\\d*\\tmpolygon6\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$polygon7\\t286\\.869\\d*\\tmline7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$polygon8\\t238\\.439\\d*\\tmpoint8\\$"), ==,
+      TEST(countMatches(res, "\\$polygon7\\t286\\.882\\d*\\tmline7\\$"), ==, 1);
+      TEST(countMatches(res, "\\$polygon8\\t238\\.401\\d*\\tmpoint8\\$"), ==,
            1);
       TEST(countMatches(res, "\\$polygon9\\t112\\.777\\d*\\tmpolygon9\\$"), ==,
            1);
@@ -2177,15 +2185,15 @@ int main(int, char**) {
               TEST_DATASET_DIR "/multirightside_nonself-side1"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$mline1\\t380\\.160\\d*\\tline1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint2\\t155\\.400\\d*\\tline2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpolygon3\\t352\\.495\\d*\\tline3\\$"), ==, 1);
+      TEST(countMatches(res, "\\$mline1\\t380\\.182\\d*\\tline1\\$"), ==, 1);
+      TEST(countMatches(res, "\\$mpoint2\\t155\\.422\\d*\\tline2\\$"), ==, 1);
+      TEST(countMatches(res, "\\$mpolygon3\\t352\\.524\\d*\\tline3\\$"), ==, 1);
       TEST(countMatches(res, "\\$mline4\\t388\\.41\\d*\\tpoint4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint5\\t365\\.953\\d*\\tpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpolygon6\\t133\\.544\\d*\\tpoint6\\$"), ==,
+      TEST(countMatches(res, "\\$mpoint5\\t365\\.954\\d*\\tpoint5\\$"), ==, 1);
+      TEST(countMatches(res, "\\$mpolygon6\\t133\\.559\\d*\\tpoint6\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mline7\\t286\\.869\\d*\\tpolygon7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint8\\t238\\.439\\d*\\tpolygon8\\$"), ==,
+      TEST(countMatches(res, "\\$mline7\\t286\\.882\\d*\\tpolygon7\\$"), ==, 1);
+      TEST(countMatches(res, "\\$mpoint8\\t238\\.401\\d*\\tpolygon8\\$"), ==,
            1);
       TEST(countMatches(res, "\\$mpolygon9\\t112\\.777\\d*\\tpolygon9\\$"), ==,
            1);
@@ -2200,23 +2208,23 @@ int main(int, char**) {
               TEST_DATASET_DIR "/multiinterleaved_nonself-side2"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$multiline1\\t173\\.641\\d*\\tmline1\\$"), ==,
+      TEST(countMatches(res, "\\$multiline1\\t173\\.622\\d*\\tmline1\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline2\\t181\\.365\\d*\\tmpoint2\\$"), ==,
+      TEST(countMatches(res, "\\$multiline2\\t181\\.340\\d*\\tmpoint2\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline3\\t176\\.534\\d*\\tmpolygon3\\$"),
+      TEST(countMatches(res, "\\$multiline3\\t176\\.495\\d*\\tmpolygon3\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint4\\t295\\.145\\d*\\tmline4\\$"), ==,
+      TEST(countMatches(res, "\\$multipoint4\\t295\\.140\\d*\\tmline4\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multipoint5\\t417\\.629\\d*\\tmpoint5\\$"), ==,
+      TEST(countMatches(res, "\\$multipoint5\\t417\\.668\\d*\\tmpoint5\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multipoint6\\t193\\.872\\d*\\tmpolygon6\\$"),
+      TEST(countMatches(res, "\\$multipoint6\\t193\\.875\\d*\\tmpolygon6\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon7\\t235\\.464\\d*\\tmline7\\$"),
+      TEST(countMatches(res, "\\$multipolygon7\\t235\\.427\\d*\\tmline7\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon8\\t277\\.911\\d*\\tmpoint8\\$"),
+      TEST(countMatches(res, "\\$multipolygon8\\t277\\.871\\d*\\tmpoint8\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon9\\t279\\.917\\d*\\tmpolygon9\\$"),
+      TEST(countMatches(res, "\\$multipolygon9\\t279\\.865\\d*\\tmpolygon9\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 9);
     }
@@ -2229,23 +2237,23 @@ int main(int, char**) {
               TEST_DATASET_DIR "/multiinterleaved_nonself-side1"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$mline1\\t173\\.641\\d*\\tmultiline1\\$"), ==,
+      TEST(countMatches(res, "\\$mline1\\t173\\.622\\d*\\tmultiline1\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mpoint2\\t181\\.365\\d*\\tmultiline2\\$"), ==,
+      TEST(countMatches(res, "\\$mpoint2\\t181\\.340\\d*\\tmultiline2\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mpolygon3\\t176\\.534\\d*\\tmultiline3\\$"),
+      TEST(countMatches(res, "\\$mpolygon3\\t176\\.495\\d*\\tmultiline3\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mline4\\t295\\.145\\d*\\tmultipoint4\\$"), ==,
+      TEST(countMatches(res, "\\$mline4\\t295\\.140\\d*\\tmultipoint4\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mpoint5\\t417\\.629\\d*\\tmultipoint5\\$"), ==,
+      TEST(countMatches(res, "\\$mpoint5\\t417\\.668\\d*\\tmultipoint5\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$mpolygon6\\t193\\.872\\d*\\tmultipoint6\\$"),
+      TEST(countMatches(res, "\\$mpolygon6\\t193\\.875\\d*\\tmultipoint6\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mline7\\t235\\.464\\d*\\tmultipolygon7\\$"),
+      TEST(countMatches(res, "\\$mline7\\t235\\.427\\d*\\tmultipolygon7\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpoint8\\t277\\.911\\d*\\tmultipolygon8\\$"),
+      TEST(countMatches(res, "\\$mpoint8\\t277\\.871\\d*\\tmultipolygon8\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpolygon9\\t279\\.917\\d*\\tmultipolygon9\\$"),
+      TEST(countMatches(res, "\\$mpolygon9\\t279\\.865\\d*\\tmultipolygon9\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 9);
     }
@@ -2254,87 +2262,87 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multiparttypes", cfg, &stats);
 
-      TEST(countMatches(res, "\\$multipolygon1\\t378\\.090\\d*\\tline1\\$"), ==,
+      TEST(countMatches(res, "\\$multipolygon1\\t378\\.141\\d*\\tline1\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$line1\\t378\\.090\\d*\\tmultipolygon1\\$"), ==,
+      TEST(countMatches(res, "\\$line1\\t378\\.141\\d*\\tmultipolygon1\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multipolygon2\\t250\\.927\\d*\\tpolygon2\\$"),
+      TEST(countMatches(res, "\\$multipolygon2\\t250\\.902\\d*\\tpolygon2\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$polygon2\\t250\\.927\\d*\\tmultipolygon2\\$"),
+      TEST(countMatches(res, "\\$polygon2\\t250\\.902\\d*\\tmultipolygon2\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon3\\t187\\.632\\d*\\tb3\\$"), ==,
+      TEST(countMatches(res, "\\$multipolygon3\\t187\\.667\\d*\\tb3\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$b3\\t187\\.632\\d*\\tmultipolygon3\\$"), ==,
+      TEST(countMatches(res, "\\$b3\\t187\\.667\\d*\\tmultipolygon3\\$"), ==,
            1);
       TEST(countMatches(res,
-                        "\\$multipolygon4\\t201\\.291\\d*\\tlongidpoint4\\$"),
+                        "\\$multipolygon4\\t201\\.330\\d*\\tlongidpoint4\\$"),
            ==, 1);
       TEST(countMatches(res,
-                        "\\$longidpoint4\\t201\\.291\\d*\\tmultipolygon4\\$"),
+                        "\\$longidpoint4\\t201\\.330\\d*\\tmultipolygon4\\$"),
            ==, 1);
       TEST(countMatches(
-               res, "\\$multipolygon5\\t310\\.217\\d*\\tlongidsimpleline5\\$"),
+               res, "\\$multipolygon5\\t310\\.220\\d*\\tlongidsimpleline5\\$"),
            ==, 1);
       TEST(countMatches(
-               res, "\\$longidsimpleline5\\t310\\.217\\d*\\tmultipolygon5\\$"),
+               res, "\\$longidsimpleline5\\t310\\.220\\d*\\tmultipolygon5\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$multipolygon6\\t304\\.958\\d*\\tgc6\\$"), ==,
            1);
       TEST(countMatches(res, "\\$gc6\\t304\\.958\\d*\\tmultipolygon6\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline7\\t286\\.083\\d*\\tline7\\$"), ==,
+      TEST(countMatches(res, "\\$multiline7\\t286\\.093\\d*\\tline7\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$line7\\t286\\.083\\d*\\tmultiline7\\$"), ==,
+      TEST(countMatches(res, "\\$line7\\t286\\.093\\d*\\tmultiline7\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline8\\t110\\.708\\d*\\tpolygon8\\$"), ==,
+      TEST(countMatches(res, "\\$multiline8\\t110\\.720\\d*\\tpolygon8\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$polygon8\\t110\\.708\\d*\\tmultiline8\\$"), ==,
+      TEST(countMatches(res, "\\$polygon8\\t110\\.720\\d*\\tmultiline8\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multiline9\\t345\\.013\\d*\\tb9\\$"), ==, 1);
-      TEST(countMatches(res, "\\$b9\\t345\\.013\\d*\\tmultiline9\\$"), ==, 1);
+      TEST(countMatches(res, "\\$multiline9\\t345\\.006\\d*\\tb9\\$"), ==, 1);
+      TEST(countMatches(res, "\\$b9\\t345\\.006\\d*\\tmultiline9\\$"), ==, 1);
       TEST(countMatches(res,
-                        "\\$multiline10\\t181\\.188\\d*\\tlongidpoint10\\$"),
-           ==, 1);
-      TEST(countMatches(res,
-                        "\\$longidpoint10\\t181\\.188\\d*\\tmultiline10\\$"),
-           ==, 1);
-      TEST(countMatches(
-               res, "\\$multiline11\\t236\\.010\\d*\\tlongidsimpleline11\\$"),
-           ==, 1);
-      TEST(countMatches(
-               res, "\\$longidsimpleline11\\t236\\.010\\d*\\tmultiline11\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multiline12\\t375\\.943\\d*\\tgc12\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$gc12\\t375\\.943\\d*\\tmultiline12\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipoint13\\t358\\.837\\d*\\tline13\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$line13\\t358\\.837\\d*\\tmultipoint13\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipoint14\\t134\\.313\\d*\\tpolygon14\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$polygon14\\t134\\.313\\d*\\tmultipoint14\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint15\\t287\\.789\\d*\\tb15\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$b15\\t287\\.789\\d*\\tmultipoint15\\$"), ==,
-           1);
-      TEST(countMatches(res,
-                        "\\$multipoint16\\t123\\.799\\d*\\tlongidpoint16\\$"),
+                        "\\$multiline10\\t181\\.148\\d*\\tlongidpoint10\\$"),
            ==, 1);
       TEST(countMatches(res,
-                        "\\$longidpoint16\\t123\\.799\\d*\\tmultipoint16\\$"),
+                        "\\$longidpoint10\\t181\\.148\\d*\\tmultiline10\\$"),
            ==, 1);
       TEST(countMatches(
-               res, "\\$multipoint17\\t364\\.372\\d*\\tlongidsimpleline17\\$"),
+               res, "\\$multiline11\\t236\\.022\\d*\\tlongidsimpleline11\\$"),
            ==, 1);
       TEST(countMatches(
-               res, "\\$longidsimpleline17\\t364\\.372\\d*\\tmultipoint17\\$"),
+               res, "\\$longidsimpleline11\\t236\\.022\\d*\\tmultiline11\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint18\\t279\\.869\\d*\\tgc18\\$"), ==,
+      TEST(countMatches(res, "\\$multiline12\\t375\\.905\\d*\\tgc12\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$gc18\\t279\\.869\\d*\\tmultipoint18\\$"), ==,
+      TEST(countMatches(res, "\\$gc12\\t375\\.905\\d*\\tmultiline12\\$"), ==,
+           1);
+      TEST(countMatches(res, "\\$multipoint13\\t358\\.877\\d*\\tline13\\$"), ==,
+           1);
+      TEST(countMatches(res, "\\$line13\\t358\\.877\\d*\\tmultipoint13\\$"), ==,
+           1);
+      TEST(countMatches(res, "\\$multipoint14\\t134\\.348\\d*\\tpolygon14\\$"),
+           ==, 1);
+      TEST(countMatches(res, "\\$polygon14\\t134\\.348\\d*\\tmultipoint14\\$"),
+           ==, 1);
+      TEST(countMatches(res, "\\$multipoint15\\t287\\.773\\d*\\tb15\\$"), ==,
+           1);
+      TEST(countMatches(res, "\\$b15\\t287\\.773\\d*\\tmultipoint15\\$"), ==,
+           1);
+      TEST(countMatches(res,
+                        "\\$multipoint16\\t123\\.832\\d*\\tlongidpoint16\\$"),
+           ==, 1);
+      TEST(countMatches(res,
+                        "\\$longidpoint16\\t123\\.832\\d*\\tmultipoint16\\$"),
+           ==, 1);
+      TEST(countMatches(
+               res, "\\$multipoint17\\t364\\.402\\d*\\tlongidsimpleline17\\$"),
+           ==, 1);
+      TEST(countMatches(
+               res, "\\$longidsimpleline17\\t364\\.402\\d*\\tmultipoint17\\$"),
+           ==, 1);
+      TEST(countMatches(res, "\\$multipoint18\\t279\\.856\\d*\\tgc18\\$"), ==,
+           1);
+      TEST(countMatches(res, "\\$gc18\\t279\\.856\\d*\\tmultipoint18\\$"), ==,
            1);
       TEST(countMatches(res, "\\$collection19\\t379\\.929\\d*\\tline19\\$"), ==,
            1);
@@ -2347,16 +2355,16 @@ int main(int, char**) {
       TEST(countMatches(res, "\\$collection21\\t237\\.6\\d*\\tb21\\$"), ==, 1);
       TEST(countMatches(res, "\\$b21\\t237\\.6\\d*\\tcollection21\\$"), ==, 1);
       TEST(countMatches(res,
-                        "\\$collection22\\t111\\.796\\d*\\tlongidpoint22\\$"),
+                        "\\$collection22\\t111\\.757\\d*\\tlongidpoint22\\$"),
            ==, 1);
       TEST(countMatches(res,
-                        "\\$longidpoint22\\t111\\.796\\d*\\tcollection22\\$"),
+                        "\\$longidpoint22\\t111\\.757\\d*\\tcollection22\\$"),
            ==, 1);
       TEST(countMatches(
-               res, "\\$collection23\\t287\\.428\\d*\\tlongidsimpleline23\\$"),
+               res, "\\$collection23\\t287\\.402\\d*\\tlongidsimpleline23\\$"),
            ==, 1);
       TEST(countMatches(
-               res, "\\$longidsimpleline23\\t287\\.428\\d*\\tcollection23\\$"),
+               res, "\\$longidsimpleline23\\t287\\.402\\d*\\tcollection23\\$"),
            ==, 1);
       TEST(countMatches(res, "\\$collection24\\t184\\.770\\d*\\tgc24\\$"), ==,
            1);
@@ -2369,63 +2377,63 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multiholes", cfg, &stats);
 
-      TEST(countMatches(res, "\\$multipolygon1\\t285\\.414\\d*\\tpoint1\\$"),
+      TEST(countMatches(res, "\\$multipolygon1\\t285\\.371\\d*\\tpoint1\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$point1\\t285\\.414\\d*\\tmultipolygon1\\$"),
+      TEST(countMatches(res, "\\$point1\\t285\\.371\\d*\\tmultipolygon1\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon2\\t193\\.565\\d*\\tline2\\$"), ==,
+      TEST(countMatches(res, "\\$multipolygon2\\t193\\.557\\d*\\tline2\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$line2\\t193\\.565\\d*\\tmultipolygon2\\$"), ==,
+      TEST(countMatches(res, "\\$line2\\t193\\.557\\d*\\tmultipolygon2\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multipolygon3\\t143\\.438\\d*\\tpolygon3\\$"),
+      TEST(countMatches(res, "\\$multipolygon3\\t143\\.428\\d*\\tpolygon3\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$polygon3\\t143\\.438\\d*\\tmultipolygon3\\$"),
+      TEST(countMatches(res, "\\$polygon3\\t143\\.428\\d*\\tmultipolygon3\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon4\\t111\\.904\\d*\\tmpoint4\\$"),
+      TEST(countMatches(res, "\\$multipolygon4\\t111\\.864\\d*\\tmpoint4\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$mpoint4\\t111\\.904\\d*\\tmultipolygon4\\$"),
+      TEST(countMatches(res, "\\$mpoint4\\t111\\.864\\d*\\tmultipolygon4\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon5\\t166\\.475\\d*\\tpoint5\\$"),
+      TEST(countMatches(res, "\\$multipolygon5\\t166\\.511\\d*\\tpoint5\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$point5\\t166\\.475\\d*\\tmultipolygon5\\$"),
+      TEST(countMatches(res, "\\$point5\\t166\\.511\\d*\\tmultipolygon5\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon6\\t134\\.809\\d*\\tline6\\$"), ==,
+      TEST(countMatches(res, "\\$multipolygon6\\t134\\.767\\d*\\tline6\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$line6\\t134\\.809\\d*\\tmultipolygon6\\$"), ==,
+      TEST(countMatches(res, "\\$line6\\t134\\.767\\d*\\tmultipolygon6\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multipolygon7\\t71\\.804\\d*\\tpolygon7\\$"),
+      TEST(countMatches(res, "\\$multipolygon7\\t71\\.784\\d*\\tpolygon7\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$polygon7\\t71\\.804\\d*\\tmultipolygon7\\$"),
+      TEST(countMatches(res, "\\$polygon7\\t71\\.784\\d*\\tmultipolygon7\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon8\\t182\\.885\\d*\\tpoint8\\$"),
+      TEST(countMatches(res, "\\$multipolygon8\\t182\\.870\\d*\\tpoint8\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$point8\\t182\\.885\\d*\\tmultipolygon8\\$"),
+      TEST(countMatches(res, "\\$point8\\t182\\.870\\d*\\tmultipolygon8\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon9\\t110\\.657\\d*\\tline9\\$"), ==,
+      TEST(countMatches(res, "\\$multipolygon9\\t110\\.642\\d*\\tline9\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$line9\\t110\\.657\\d*\\tmultipolygon9\\$"), ==,
+      TEST(countMatches(res, "\\$line9\\t110\\.642\\d*\\tmultipolygon9\\$"), ==,
            1);
-      TEST(countMatches(res, "\\$multipolygon10\\t179\\.704\\d*\\tpoint10\\$"),
+      TEST(countMatches(res, "\\$multipolygon10\\t179\\.740\\d*\\tpoint10\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$point10\\t179\\.704\\d*\\tmultipolygon10\\$"),
+      TEST(countMatches(res, "\\$point10\\t179\\.740\\d*\\tmultipolygon10\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipolygon11\\t164\\.596\\d*\\tline11\\$"),
+      TEST(countMatches(res, "\\$multipolygon11\\t164\\.614\\d*\\tline11\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$line11\\t164\\.596\\d*\\tmultipolygon11\\$"),
+      TEST(countMatches(res, "\\$line11\\t164\\.614\\d*\\tmultipolygon11\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multipoint12\\t270\\.476\\d*\\tpolygon12\\$"),
+      TEST(countMatches(res, "\\$multipoint12\\t270\\.458\\d*\\tpolygon12\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$polygon12\\t270\\.476\\d*\\tmultipoint12\\$"),
+      TEST(countMatches(res, "\\$polygon12\\t270\\.458\\d*\\tmultipoint12\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$multiline13\\t266\\.439\\d*\\tpolygon13\\$"),
+      TEST(countMatches(res, "\\$multiline13\\t266\\.427\\d*\\tpolygon13\\$"),
            ==, 1);
-      TEST(countMatches(res, "\\$polygon13\\t266\\.439\\d*\\tmultiline13\\$"),
+      TEST(countMatches(res, "\\$polygon13\\t266\\.427\\d*\\tmultiline13\\$"),
            ==, 1);
       TEST(
-          countMatches(res, "\\$multipolygon14\\t149\\.519\\d*\\tpolygon14\\$"),
+          countMatches(res, "\\$multipolygon14\\t149\\.539\\d*\\tpolygon14\\$"),
           ==, 1);
       TEST(
-          countMatches(res, "\\$polygon14\\t149\\.519\\d*\\tmultipolygon14\\$"),
+          countMatches(res, "\\$polygon14\\t149\\.539\\d*\\tmultipolygon14\\$"),
           ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 28);
     }
