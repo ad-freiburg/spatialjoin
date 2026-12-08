@@ -98,12 +98,13 @@ struct Point {
 const static size_t WRITE_BUFF_SIZE = 1024 * 1024 * 4l;
 const static size_t READ_AHEAD = 4096;
 
-// header of the geometries, rawLen is after decompression, atm no compression
-// is used
+// header of the geometries, upper bit of rawLen is 1 if stored compressed
 struct RecordHeader {
   uint32_t storedLen;
   uint32_t rawLen;
 };
+
+const static uint32_t RECORD_COMPRESSED = static_cast<uint32_t>(1) << 31;
 
 // reads the payload of a single record from a mem buffer
 class RecordReader;
@@ -268,7 +269,8 @@ class TypedGeometryStore {
   size_t readPoly(RecordReader& str, util::geo::I32XSortedPolygon& ret) const;
 
   static size_t readTuples(RecordReader& str,
-                           std::vector<util::geo::XSortedTuple<int32_t>>& ret);
+                           std::vector<util::geo::XSortedTuple<int32_t>>& ret,
+                           bool compressed);
   static size_t writeTuples(
       const std::vector<util::geo::XSortedTuple<int32_t>>& tuples,
       std::ostream& str);
