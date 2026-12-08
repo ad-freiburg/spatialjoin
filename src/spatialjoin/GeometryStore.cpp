@@ -232,14 +232,7 @@ std::pair<size_t, sj::Line> sj::TypedGeometryStore<sj::Line>::decode(
   estSize += readLine(str, ret.geom);
 
   // boxIds
-  uint32_t numBoxIds = 0;
-  str.read(reinterpret_cast<char*>(&numBoxIds), sizeof(uint32_t));
-  ret.boxIds.resize(numBoxIds);
-  if (numBoxIds > 0) {
-    str.read(reinterpret_cast<char*>(&ret.boxIds[0]),
-             sizeof(sj::boxids::BoxId) * numBoxIds);
-    estSize += sizeof(sj::boxids::BoxId) * numBoxIds;
-  }
+  estSize += readBoxIds(str, ret.boxIds, str.compressed());
 
   return {estSize, std::move(ret)};
 }
@@ -269,14 +262,7 @@ std::pair<size_t, sj::Area> sj::TypedGeometryStore<sj::Area>::decode(
   estSize += readPoly(str, ret.geom);
 
   // boxIds
-  uint32_t numBoxIds = 0;
-  str.read(reinterpret_cast<char*>(&numBoxIds), sizeof(uint32_t));
-  ret.boxIds.resize(numBoxIds);
-  if (numBoxIds > 0) {
-    str.read(reinterpret_cast<char*>(&ret.boxIds[0]),
-             sizeof(sj::boxids::BoxId) * numBoxIds);
-    estSize += sizeof(sj::boxids::BoxId) * numBoxIds;
-  }
+  estSize += readBoxIds(str, ret.boxIds, str.compressed());
 
   return {estSize, std::move(ret)};
 }
@@ -461,14 +447,7 @@ size_t sj::TypedGeometryStore<sj::Line>::writeTo(const sj::Line& val,
   ret += writeLine(val.geom, str);
 
   // boxIds
-  uint32_t size = val.boxIds.size();
-  str.write(reinterpret_cast<const char*>(&size), sizeof(uint32_t));
-  if (size > 0) {
-    str.write(reinterpret_cast<const char*>(&val.boxIds[0]),
-              sizeof(sj::boxids::BoxId) * size);
-  }
-
-  ret += sizeof(uint32_t) + sizeof(sj::boxids::BoxId) * size;
+  ret += writeBoxIds(val.boxIds, str);
 
   return ret;
 }
@@ -501,14 +480,7 @@ size_t sj::TypedGeometryStore<sj::Area>::writeTo(const sj::Area& val,
   ret += writePoly(val.geom, str);
 
   // boxIds
-  uint32_t size = val.boxIds.size();
-  str.write(reinterpret_cast<const char*>(&size), sizeof(uint32_t));
-  if (size > 0) {
-    str.write(reinterpret_cast<const char*>(&val.boxIds[0]),
-              sizeof(sj::boxids::BoxId) * size);
-  }
-
-  ret += sizeof(uint32_t) + sizeof(sj::boxids::BoxId) * size;
+  ret += writeBoxIds(val.boxIds, str);
 
   return ret;
 }
@@ -1170,6 +1142,85 @@ size_t sj::TypedGeometryStore<W>::writeTuples(
     util::protobuf::writeVarInt(p.getY() - y, c);
     x = p.getX();
     y = p.getY();
+  }
+
+  size_t written = c - buf.data();
+  str.write(reinterpret_cast<const char*>(buf.data()), written);
+
+  return written;
+}
+
+// ____________________________________________________________________________
+template <typename W>
+size_t sj::TypedGeometryStore<W>::readBoxIds(RecordReader& str,
+                                             sj::boxids::BoxIdList& ret,
+                                             bool compressed) {
+  if (!compressed) {
+    // raw format
+    uint32_t size = 0;
+    str.read(reinterpret_cast<char*>(&size), sizeof(uint32_t));
+    ret.resize(size);
+
+    if (size) {
+      str.read(reinterpret_cast<char*>(&ret[0]),
+               sizeof(sj::boxids::BoxId) * size);
+    }
+
+    return sizeof(sj::boxids::BoxId) * size;
+  }
+
+  uint64_t size = str.readVarUInt();
+
+  if (size > str.remaining() / 2) {
+    throw std::runtime_error("Corrupt geometry store");
+  }
+
+  ret.resize(size);
+
+  int64_t prev = 0;
+
+  for (auto& b : ret) {
+    // delta of the abs value, then the sign (whether fully
+    // contained or only intersecting for polys)
+    uint64_t head = str.readVarUInt();
+    uint64_t zz = head >> 1;
+    int64_t abs = prev + (static_cast<int64_t>(zz >> 1) ^
+                          -static_cast<int64_t>(zz & 1));
+
+    if (abs > std::numeric_limits<int32_t>::max() || abs < 0) {
+      throw std::runtime_error("Corrupt geometry store");
+    }
+
+    b.first = static_cast<int32_t>((head & 1) ? -abs : abs);
+    str.read(reinterpret_cast<char*>(&b.second), sizeof(uint8_t));
+    prev = abs;
+  }
+
+  return sizeof(sj::boxids::BoxId) * size;
+}
+
+// ____________________________________________________________________________
+template <typename W>
+size_t sj::TypedGeometryStore<W>::writeBoxIds(
+    const sj::boxids::BoxIdList& boxIds, std::ostream& str) {
+  std::vector<unsigned char> buf(10 + boxIds.size() * (10 + 1));
+
+  unsigned char* c = buf.data();
+
+  util::protobuf::writeVarUInt(boxIds.size(), c);
+
+  int64_t prev = 0;
+
+  // delta encoded
+  for (const auto& b : boxIds) {
+    int64_t abs = std::abs(static_cast<int64_t>(b.first));
+    int64_t d = abs - prev;
+    uint64_t zz =
+        (static_cast<uint64_t>(d) << 1) ^ static_cast<uint64_t>(d >> 63);
+    util::protobuf::writeVarUInt((zz << 1) | (b.first < 0), c);
+    *c = b.second;
+    c++;
+    prev = abs;
   }
 
   size_t written = c - buf.data();

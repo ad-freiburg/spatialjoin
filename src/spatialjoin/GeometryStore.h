@@ -273,6 +273,10 @@ class TypedGeometryStore {
                            bool compressed);
   static size_t writeTuples(const std::vector<util::geo::I32Point>& tuples,
                             std::ostream& str);
+  static size_t readBoxIds(RecordReader& str, sj::boxids::BoxIdList& ret,
+                           bool compressed);
+  static size_t writeBoxIds(const sj::boxids::BoxIdList& boxIds,
+                            std::ostream& str);
 
   static size_t writePoly(const util::geo::I32XSortedPolygon& ret,
                           std::ostream& str);
