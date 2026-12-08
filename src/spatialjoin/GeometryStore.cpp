@@ -17,6 +17,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -66,7 +67,7 @@ class RecordReader {
 
   void read(char* out, size_t n) {
     if (n > static_cast<size_t>(_end - _cur)) {
-      throw std::runtime_error("Corrupt geometry store record");
+      throw std::runtime_error("Corrupt geometry store");
     }
     if (n) memcpy(out, _cur, n);
     _cur += n;
@@ -79,7 +80,7 @@ class RecordReader {
       ret = util::protobuf::parseVarUInt(
           c, reinterpret_cast<const unsigned char*>(_end));
     } catch (const std::runtime_error&) {
-      throw std::runtime_error("Corrupt geometry store record");
+      throw std::runtime_error("Corrupt geometry store");
     }
     _cur = reinterpret_cast<const char*>(c);
     return ret;
@@ -92,7 +93,7 @@ class RecordReader {
       ret = util::protobuf::parseVarInt(
           c, reinterpret_cast<const unsigned char*>(_end));
     } catch (const std::runtime_error&) {
-      throw std::runtime_error("Corrupt geometry store record");
+      throw std::runtime_error("Corrupt geometry store");
     }
     _cur = reinterpret_cast<const char*>(c);
     return ret;
@@ -958,10 +959,10 @@ size_t sj::TypedGeometryStore<W>::readTuples(
     return sizeof(util::geo::XSortedTuple<int32_t>) * size;
   }
 
-  const uint64_t size = str.readVarUInt();
+  uint64_t size = str.readVarUInt();
 
-  if (size > str.remaining() / 9) {
-    throw std::runtime_error("Corrupt geometry store record");
+  if (size > str.remaining()) {
+    throw std::runtime_error("Corrupt geometry store");
   }
 
   // TODO: careful, resize initializes entire vector!
@@ -970,16 +971,40 @@ size_t sj::TypedGeometryStore<W>::readTuples(
   int64_t x = std::numeric_limits<int32_t>::min();
   int64_t y = 0;
 
-  for (auto& t : ret) {
-    x += str.readVarUInt();
-    if (x > std::numeric_limits<int32_t>::max()) {
-      throw std::runtime_error("Corrupt geometry store record");
+  for (size_t i = 0; i < size; i++) {
+    auto& t = ret[i];
+    uint64_t first = str.readVarUInt();
+
+    // back-encoded out event
+    if (first & 1) {
+      uint64_t backD = first >> 1;
+      if (backD == 0 || backD > i) {
+        throw std::runtime_error("Corrupt geometry store");
+      }
+
+      t = ret[i - backD];
+
+      // make it OUT event
+      std::swap(t.p, t.other);
+      t.vals ^= 3;
+
+      x = t.p.getX();
+      y = t.p.getY();
+      continue;
     }
+
+    // normal event
+    x += (first >> 1);
+
+    if (x > std::numeric_limits<int32_t>::max()) {
+      throw std::runtime_error("Corrupt geometry store");
+    }
+
     y += str.readVarInt();
     t.p = util::geo::I32Point(static_cast<int32_t>(x), static_cast<int32_t>(y));
 
-    const int64_t otherX = x + str.readVarInt();
-    const int64_t otherY = y + str.readVarInt();
+    int64_t otherX = x + str.readVarInt();
+    int64_t otherY = y + str.readVarInt();
     t.other = util::geo::I32Point(static_cast<int32_t>(otherX),
                                   static_cast<int32_t>(otherY));
 
@@ -1027,22 +1052,44 @@ template <typename W>
 size_t sj::TypedGeometryStore<W>::writeTuples(
     const std::vector<util::geo::XSortedTuple<int32_t>>& tuples,
     std::ostream& str) {
-  static thread_local std::vector<unsigned char> buf;
-  const size_t maxSize = 10 + tuples.size() * (4 * 5 + 2 * sizeof(int16_t) + 1);
-  if (buf.size() < maxSize) buf.resize(maxSize);
+  std::vector<unsigned char> buf(10 + tuples.size() *
+                                          (4 * 5 + 2 * sizeof(int16_t) + 1));
 
   unsigned char* c = buf.data();
 
   util::protobuf::writeVarUInt(tuples.size(), c);
 
-  // tuples are sorted by x, so dx can never be negative, this start value
-  // ensures that the first dx is also positive if the coord x itself is negat.
+  std::unordered_map<int32_t, size_t> inEvents;
+  inEvents.reserve(tuples.size() / 2);
+
+  // tuples are sorted by x, so x deltas are never negative
   int64_t x = std::numeric_limits<int32_t>::min();
   int64_t y = 0;
 
-  for (const auto& t : tuples) {
-    if (t.p.getX() < x) throw std::runtime_error("Tuples not sorted by x");
-    util::protobuf::writeVarUInt(t.p.getX() - x, c);
+  for (size_t i = 0; i < tuples.size(); i++) {
+    const auto& t = tuples[i];
+    if (t.p.getX() < x) throw std::runtime_error("Tuples aren't sorted by x!");
+
+    if (t.out()) {
+      auto it = inEvents.find(t.other.getX());
+      if (it != inEvents.end()) {
+        size_t j = it->second;
+
+	// note: we map from x values to index for simplicity, if that
+	// was wrong, simply dont back-encode it but write it raw
+        if (t.isMyIn(tuples[j])) {
+          util::protobuf::writeVarUInt(((i - j) << 1) | 1, c);
+          x = t.p.getX();
+          y = t.p.getY();
+          continue;
+        }
+      }
+    } else {
+      inEvents[t.p.getX()] = i;
+    }
+
+    util::protobuf::writeVarUInt(static_cast<uint64_t>(t.p.getX() - x) << 1,
+                                 c);
     util::protobuf::writeVarInt(t.p.getY() - y, c);
     util::protobuf::writeVarInt(
         static_cast<int64_t>(t.other.getX()) - t.p.getX(), c);
@@ -1060,7 +1107,7 @@ size_t sj::TypedGeometryStore<W>::writeTuples(
     y = t.p.getY();
   }
 
-  const size_t written = c - buf.data();
+  size_t written = c - buf.data();
   str.write(reinterpret_cast<const char*>(buf.data()), written);
 
   return written;
