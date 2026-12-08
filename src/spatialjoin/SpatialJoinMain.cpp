@@ -106,18 +106,19 @@ void printHelp(int argc, char** argv) {
       << "  --num-threads (default: " + std::to_string(NUM_THREADS) + ")"
       << "number of threads for geometric computation\n"
       << std::setw(42)
-      << "  --num-cache-buckets (default: " + std::to_string(NUM_THREADS) + ")"
+      << "  --num-cache-buckets (default: " +
+             std::to_string(DEFAULT_CFG.numCacheBuckets) + ")"
       << "number of geometry cache buckets\n"
       << std::setw(42)
       << "  --cache-max-size (default: " + std::to_string(DEFAULT_CACHE_SIZE) +
              ")"
-      << "maximum approx. size in bytes of cache per type and\n"
+      << "maximum approx. size in bytes of cache per type,\n"
       << std::setw(42) << " "
-      << "bucket, 0 = unlimited\n"
+      << "0 = unlimited\n"
       << std::setw(42)
       << "  --cache-max-elements (default: " +
              std::to_string(DEFAULT_CACHE_NUM_ELEMENTS) + ")"
-      << "maximum number of elements per cache, type and bucket,\n"
+      << "maximum number of elements per cache and type,\n"
       << std::setw(42) << " "
       << "0 = unlimited\n"
       << std::setw(42) << "  --no-geometry-checks"

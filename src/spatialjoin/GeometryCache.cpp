@@ -187,7 +187,8 @@ std::shared_ptr<W> GeometryCache::cache(TypedGeometryCache<W>& cache,
   // while the cache is too large or has too many elements, evict the last
   // element
   while (vals.size() > 0 &&
-         ((cache.maxSize > 0 && cache.valSizes[cid] > cache.maxSize) ||
+         ((cache.maxSize > 0 &&
+           cache.totalSize.load(std::memory_order_relaxed) > cache.maxSize) ||
           (cache.maxNumElements > 0 &&
            vals.size() >= cache.maxNumElements))) {
     auto last = std::prev(vals.end());
@@ -197,6 +198,8 @@ std::shared_ptr<W> GeometryCache::cache(TypedGeometryCache<W>& cache,
       continue;
     }
     cache.valSizes[cid] -= last->second.estimatedSize;
+    cache.totalSize.fetch_sub(last->second.estimatedSize,
+                              std::memory_order_relaxed);
     cache.idMap[cid].erase(last->first);
 
     // dont immediately free, we are still under an exlusive lock here,
@@ -210,6 +213,7 @@ std::shared_ptr<W> GeometryCache::cache(TypedGeometryCache<W>& cache,
 
   // increase total estimated size
   cache.valSizes[cid] += estSize;
+  cache.totalSize.fetch_add(estSize, std::memory_order_relaxed);
 
   // set map to front iterator
   cache.idMap[cid][off] = vals.begin();

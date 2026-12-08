@@ -37,15 +37,17 @@ struct TypedGeometryCache {
         valSizes(numBuckets),
         mutexes(numBuckets),
         maxSize(maxSize),
-        maxNumElements(maxNumElements) {}
+        maxNumElements((maxNumElements + numBuckets - 1) / numBuckets) {}
 
   std::vector<std::list<std::pair<size_t, ValEntry<W>>>> vals;
   std::vector<std::unordered_map<
       size_t, typename std::list<std::pair<size_t, ValEntry<W>>>::iterator>>
       idMap;
   std::vector<size_t> valSizes;
+  std::atomic<size_t> totalSize{0};
   mutable std::vector<SharedMutex> mutexes;
 
+  // maxSize is over all buckets, maxNumElements per bucket
   size_t maxSize, maxNumElements;
 };
 
