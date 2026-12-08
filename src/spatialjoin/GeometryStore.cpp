@@ -152,15 +152,7 @@ std::pair<size_t, sj::MultiGeom> sj::TypedGeometryStore<sj::MultiGeom>::decode(
   size_t estSize = len * sizeof(char);
 
   // sweep events
-  uint32_t size = 0;
-  str.read(reinterpret_cast<char*>(&size), sizeof(uint32_t));
-  ret.events.resize(size);
-
-  if (size) {
-    str.read(reinterpret_cast<char*>(&ret.events[0]), size * sizeof(BoxVal));
-  }
-
-  estSize += size * sizeof(BoxVal);
+  estSize += readBoxVals(str, ret.events, str.compressed());
 
   return {estSize, std::move(ret)};
 }
@@ -318,13 +310,7 @@ size_t sj::TypedGeometryStore<sj::MultiGeom>::writeTo(const sj::MultiGeom& val,
         "Multi geometry has more than " +
         std::to_string(std::numeric_limits<uint32_t>::max()) + " sweep events");
   }
-  uint32_t size = val.events.size();
-  str.write(reinterpret_cast<const char*>(&size), sizeof(uint32_t));
-  ret += sizeof(uint32_t);
-
-  str.write(reinterpret_cast<const char*>(val.events.data()),
-            val.events.size() * sizeof(BoxVal));
-  ret += val.events.size() * sizeof(BoxVal);
+  ret += writeBoxVals(val.events, str);
 
   return ret;
 }
@@ -1221,6 +1207,167 @@ size_t sj::TypedGeometryStore<W>::writeBoxIds(
     *c = b.second;
     c++;
     prev = abs;
+  }
+
+  size_t written = c - buf.data();
+  str.write(reinterpret_cast<const char*>(buf.data()), written);
+
+  return written;
+}
+
+// ____________________________________________________________________________
+template <typename W>
+size_t sj::TypedGeometryStore<W>::readBoxVals(RecordReader& str,
+                                              std::vector<BoxVal>& ret,
+                                              bool compressed) {
+  if (!compressed) {
+    // raw format
+    uint32_t size = 0;
+    str.read(reinterpret_cast<char*>(&size), sizeof(uint32_t));
+    ret.resize(size);
+
+    if (size) {
+      str.read(reinterpret_cast<char*>(&ret[0]), size * sizeof(BoxVal));
+    }
+
+    return size * sizeof(BoxVal);
+  }
+
+  uint64_t size = str.readVarUInt();
+
+  if (size > str.remaining()) {
+    throw std::runtime_error("Corrupt geometry store");
+  }
+
+  ret.resize(size);
+
+  int64_t val = std::numeric_limits<int32_t>::min();
+
+  for (size_t i = 0; i < size; i++) {
+    uint64_t first = str.readVarUInt();
+
+    // back-encoded out event
+    if (first & 1) {
+      uint64_t backD = first >> 1;
+      if (backD == 0 || backD > i) {
+        throw std::runtime_error("Corrupt geometry store");
+      }
+
+      val += str.readVarUInt();
+      if (val > std::numeric_limits<int32_t>::max()) {
+        throw std::runtime_error("Corrupt geometry store");
+      }
+
+      const auto& in = ret[i - backD];
+      util::geo::I32Point p;
+      if (in.hasB45()) {
+        int64_t x = str.readVarInt();
+        int64_t y = str.readVarInt();
+        p = {static_cast<int32_t>(x), static_cast<int32_t>(y)};
+      }
+      ret[i] = outFromIn(in, static_cast<int32_t>(val), p);
+      continue;
+    }
+
+    // normal event
+    val += first >> 1;
+    if (val > std::numeric_limits<int32_t>::max()) {
+      throw std::runtime_error("Corrupt geometry store");
+    }
+
+    uint8_t type = 0;
+    str.read(reinterpret_cast<char*>(&type), sizeof(uint8_t));
+    size_t id = (static_cast<size_t>(type) << ID_TYPE_SHIFT) |
+                (str.readVarUInt() & ID_MASK);
+
+    int64_t loY = str.readVarInt();
+    int64_t upY = loY + str.readVarInt();
+
+    uint64_t outAndStore = str.readVarUInt();
+
+    int64_t x = str.readVarInt();
+    int64_t y = str.readVarInt();
+
+    size_t numAnchors = str.readVarUInt();
+
+    int32_t ext[4];
+    for (auto& e : ext) e = static_cast<int32_t>(str.readVarInt());
+
+    ret[i] = BoxVal(id, static_cast<int32_t>(loY), static_cast<int32_t>(upY),
+                    static_cast<int32_t>(val), outAndStore & 1,
+                    static_cast<uint8_t>(outAndStore >> 1),
+                    {static_cast<int32_t>(x), static_cast<int32_t>(y)});
+    ret[i].setNumAnchors(numAnchors);
+    ret[i].setRawExt(ext);
+  }
+
+  return size * sizeof(BoxVal);
+}
+
+// ____________________________________________________________________________
+template <typename W>
+size_t sj::TypedGeometryStore<W>::writeBoxVals(const std::vector<BoxVal>& vals,
+                                               std::ostream& str) {
+  std::vector<unsigned char> buf(10 + vals.size() * (11 * 10 + 1));
+
+  unsigned char* c = buf.data();
+
+  util::protobuf::writeVarUInt(vals.size(), c);
+
+  std::unordered_map<size_t, size_t> inEvents;
+
+  // val deltas are never negative b/o sorting
+  int64_t val = std::numeric_limits<int32_t>::min();
+
+  for (size_t i = 0; i < vals.size(); i++) {
+    const auto& b = vals[i];
+    if (b.val() < val) throw std::runtime_error("Events aren't sorted by val!");
+
+    if (b.out()) {
+      auto it = inEvents.find(b.id());
+      if (it != inEvents.end()) {
+        size_t j = it->second;
+        const auto& in = vals[j];
+        BoxVal cand = outFromIn(in, b.val(), b.point());
+
+        if (memcmp(&cand, &b, sizeof(BoxVal)) == 0) {
+          util::protobuf::writeVarUInt(((i - j) << 1) | 1, c);
+          util::protobuf::writeVarUInt(b.val() - val, c);
+          if (in.hasB45()) {
+            util::protobuf::writeVarInt(b.point().getX(), c);
+            util::protobuf::writeVarInt(b.point().getY(), c);
+          }
+          val = b.val();
+          continue;
+        }
+      }
+    } else {
+      inEvents[b.id()] = i;
+    }
+
+    util::protobuf::writeVarUInt(static_cast<uint64_t>(b.val() - val) << 1, c);
+
+    *c = static_cast<uint8_t>(b.id() >> ID_TYPE_SHIFT);
+    c++;
+    util::protobuf::writeVarUInt(b.id() & ID_MASK, c);
+
+    util::protobuf::writeVarInt(b.loY(), c);
+    util::protobuf::writeVarInt(static_cast<int64_t>(b.upY()) - b.loY(), c);
+
+    util::protobuf::writeVarUInt((static_cast<uint64_t>(b.storeId()) << 1) |
+                                     b.out(),
+                                 c);
+
+    util::protobuf::writeVarInt(b.point().getX(), c);
+    util::protobuf::writeVarInt(b.point().getY(), c);
+
+    util::protobuf::writeVarUInt(b.numAnchors(), c);
+
+    for (size_t k = 0; k < 4; k++) {
+      util::protobuf::writeVarInt(b.rawExt()[k], c);
+    }
+
+    val = b.val();
   }
 
   size_t written = c - buf.data();
