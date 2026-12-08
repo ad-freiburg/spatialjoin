@@ -241,23 +241,17 @@ class TypedGeometryStore {
 #endif
   }
 
-  // the maximum payload size of a record that getId() has to read: the gid
-  // (at most 2^16 - 1 chars, with its length) and the sub id are serialized
-  // first, so the full record never has to be read
+  // the maximum payload size of a record that getId() has to read
   static const size_t MAX_ID_PAYLOAD =
-      sizeof(uint16_t) + std::numeric_limits<uint16_t>::max() + sizeof(size_t);
+      sizeof(uint16_t) + std::numeric_limits<uint16_t>::max() + 10;
 
-  // reads the record at off from disk, but at most maxLen bytes of its
-  // payload. The returned reader points into a thread-local buffer, which is
-  // valid until the next call of readRecord() of this thread
+  // reads the record at off from disk, but at most maxLen bytes
   RecordReader readRecord(size_t off, size_t maxLen) const;
 
-  // writes payload as a record (header followed by payload) to str, returns
-  // the number of bytes written
+  // writes payload to str, returns the number of bytes written
   static size_t writeRecord(const std::string& payload, std::ostream& str);
 
-  // writes the records of all geometries held in memory to str, checking that
-  // each record ends up at its offset
+  // writes the records of all geometries held in memory to str
   void writeMemStore(std::ostream& str) const;
 
   // the geometry type the IDs returned by add() are tagged with

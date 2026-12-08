@@ -107,6 +107,13 @@ class RecordReader {
   const char* _end;
   bool _compressed;
 };
+
+inline size_t readSubId(RecordReader& str) {
+  if (str.compressed()) return str.readVarUInt();
+  size_t ret = 0;
+  str.read(reinterpret_cast<char*>(&ret), sizeof(size_t));
+  return ret;
+}
 }  // namespace sj
 
 // ____________________________________________________________________________
@@ -174,7 +181,7 @@ std::pair<size_t, sj::Point> sj::TypedGeometryStore<sj::Point>::decode(
   }
 
   // sub id
-  str.read(reinterpret_cast<char*>(&ret.subId), sizeof(size_t));
+  ret.subId = readSubId(str);
 
   return {len * sizeof(char) + sizeof(size_t), std::move(ret)};
 }
@@ -227,7 +234,7 @@ std::pair<size_t, sj::Line> sj::TypedGeometryStore<sj::Line>::decode(
   }
 
   // sub id
-  str.read(reinterpret_cast<char*>(&ret.subId), sizeof(size_t));
+  ret.subId = readSubId(str);
   estSize += sizeof(size_t);
 
   // geom
@@ -264,7 +271,7 @@ std::pair<size_t, sj::Area> sj::TypedGeometryStore<sj::Area>::decode(
   }
 
   // sub id
-  str.read(reinterpret_cast<char*>(&ret.subId), sizeof(size_t));
+  ret.subId = readSubId(str);
   estSize += sizeof(size_t);
 
   // geom
@@ -303,8 +310,8 @@ size_t sj::TypedGeometryStore<sj::Point>::writeTo(const sj::Point& val,
   ret += sizeof(char) * val.id.size();
 
   // sub id
-  str.write(reinterpret_cast<const char*>(&val.subId), sizeof(size_t));
-  ret += sizeof(size_t);
+  util::protobuf::writeVarUInt(val.subId, str);
+  ret += util::protobuf::varUIntNumBytes(val.subId);
 
   return ret;
 }
@@ -464,8 +471,8 @@ size_t sj::TypedGeometryStore<sj::Line>::writeTo(const sj::Line& val,
   ret += sizeof(char) * val.id.size();
 
   // sub id
-  str.write(reinterpret_cast<const char*>(&val.subId), sizeof(size_t));
-  ret += sizeof(size_t);
+  util::protobuf::writeVarUInt(val.subId, str);
+  ret += util::protobuf::varUIntNumBytes(val.subId);
 
   // geoms
   ret += writeLine(val.geom, str);
@@ -504,8 +511,8 @@ size_t sj::TypedGeometryStore<sj::Area>::writeTo(const sj::Area& val,
   ret += sizeof(char) * val.id.size();
 
   // sub id
-  str.write(reinterpret_cast<const char*>(&val.subId), sizeof(size_t));
-  ret += sizeof(size_t);
+  util::protobuf::writeVarUInt(val.subId, str);
+  ret += util::protobuf::varUIntNumBytes(val.subId);
 
   // geoms
   ret += writePoly(val.geom, str);
@@ -545,7 +552,7 @@ std::pair<size_t, sj::GeomId> sj::TypedGeometryStore<W>::decodeId(
   }
 
   // sub id
-  if (hasSubId) str.read(reinterpret_cast<char*>(&ret.subId), sizeof(size_t));
+  if (hasSubId) ret.subId = readSubId(str);
 
   return {len * sizeof(char) + sizeof(size_t), std::move(ret)};
 }
