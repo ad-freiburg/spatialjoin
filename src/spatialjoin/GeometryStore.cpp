@@ -1060,7 +1060,6 @@ size_t sj::TypedGeometryStore<W>::writeTuples(
   util::protobuf::writeVarUInt(tuples.size(), c);
 
   std::unordered_map<int32_t, size_t> inEvents;
-  inEvents.reserve(tuples.size() / 2);
 
   // tuples are sorted by x, so x deltas are never negative
   int64_t x = std::numeric_limits<int32_t>::min();
@@ -1071,20 +1070,32 @@ size_t sj::TypedGeometryStore<W>::writeTuples(
     if (t.p.getX() < x) throw std::runtime_error("Tuples aren't sorted by x!");
 
     if (t.out()) {
-      auto it = inEvents.find(t.other.getX());
-      if (it != inEvents.end()) {
-        size_t j = it->second;
+      size_t j = i;
+
+      // avoid the map lookup/write for the common case where
+      // the OUT event is within d=2 to the IN event
+      if (i >= 1 && t.isMyIn(tuples[i - 1])) {
+        j = i - 1;
+      } else if (i >= 2 && t.isMyIn(tuples[i - 2])) {
+        j = i - 2;
+      } else {
+        auto it = inEvents.find(t.other.getX());
 
 	// note: we map from x values to index for simplicity, if that
 	// was wrong, simply dont back-encode it but write it raw
-        if (t.isMyIn(tuples[j])) {
-          util::protobuf::writeVarUInt(((i - j) << 1) | 1, c);
-          x = t.p.getX();
-          y = t.p.getY();
-          continue;
+        if (it != inEvents.end() && t.isMyIn(tuples[it->second])) {
+          j = it->second;
         }
       }
-    } else {
+
+      if (j != i) {
+        util::protobuf::writeVarUInt(((i - j) << 1) | 1, c);
+        x = t.p.getX();
+        y = t.p.getY();
+        continue;
+      }
+    } else if (!(i + 1 < tuples.size() && tuples[i + 1].isMyIn(t)) &&
+               !(i + 2 < tuples.size() && tuples[i + 2].isMyIn(t))) {
       inEvents[t.p.getX()] = i;
     }
 
