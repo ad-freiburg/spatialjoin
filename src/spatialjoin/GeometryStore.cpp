@@ -202,18 +202,9 @@ sj::TypedGeometryStore<sj::SimpleArea>::decode(RecordReader& str) const {
   }
 
   // geom
-  uint32_t size = 0;
-  str.read(reinterpret_cast<char*>(&size), sizeof(uint32_t));
-  ret.geom.resize(size);
+  size_t estSize = readTuples(str, ret.geom, str.compressed());
 
-  if (size) {
-    str.read(reinterpret_cast<char*>(&ret.geom[0]),
-             size * sizeof(util::geo::I32Point));
-  }
-
-  return {sizeof(uint32_t) + size * sizeof(util::geo::I32Point) +
-              len * sizeof(char),
-          ret};
+  return {sizeof(uint32_t) + estSize + len * sizeof(char), ret};
 }
 
 // ____________________________________________________________________________
@@ -415,15 +406,7 @@ size_t sj::TypedGeometryStore<sj::SimpleArea>::writeTo(
   ret += sizeof(char) * val.id.size();
 
   // geom
-  uint32_t len = val.geom.size();
-  str.write(reinterpret_cast<const char*>(&len), sizeof(uint32_t));
-  ret += sizeof(uint32_t);
-
-  if (len) {
-    str.write(reinterpret_cast<const char*>(&val.geom[0]),
-              len * sizeof(util::geo::I32Point));
-    ret += sizeof(util::geo::I32Point) * len;
-  }
+  ret += writeTuples(val.geom, str);
 
   return ret;
 }
@@ -785,7 +768,7 @@ size_t sj::TypedGeometryStore<W>::readPoly(
   estSize += sizeof(double);
   ret.getOuter().setRawAreaAndFlags(area);
 
-  estSize += readTuples(str, ret.getOuter().rawRing(), str.compressed());
+  estSize += readXSortedTuples(str, ret.getOuter().rawRing(), str.compressed());
   if (ret.getOuter().rawRing().size()) ret.getOuter().setBoundingBox(box);
 
   uint32_t numInners = 0;
@@ -829,7 +812,7 @@ size_t sj::TypedGeometryStore<W>::readPoly(
 
     estSize += sizeof(uint32_t);
     estSize +=
-        readTuples(str, ret.getInners()[j].rawRing(), str.compressed());
+        readXSortedTuples(str, ret.getInners()[j].rawRing(), str.compressed());
     if (ret.getInners()[j].rawRing().size()) {
       ret.getInners()[j].setBoundingBox(ret.getInnerBoxes()[j]);
     }
@@ -862,7 +845,7 @@ size_t sj::TypedGeometryStore<W>::writePoly(
   str.write(reinterpret_cast<const char*>(&area), sizeof(double));
   ret += sizeof(double);
 
-  ret += writeTuples(geom.getOuter().rawRing(), str);
+  ret += writeXSortedTuples(geom.getOuter().rawRing(), str);
 
   // geom, inners
   uint32_t locSize = geom.getInners().size();
@@ -902,7 +885,7 @@ size_t sj::TypedGeometryStore<W>::writePoly(
     str.write(reinterpret_cast<const char*>(&maxSegLen), sizeof(double));
     ret += sizeof(double);
 
-    ret += writeTuples(inner.rawRing(), str);
+    ret += writeXSortedTuples(inner.rawRing(), str);
   }
 
   return ret;
@@ -940,14 +923,14 @@ size_t sj::TypedGeometryStore<W>::readLine(
   ret.setLastPoint(lastPoint);
 
   estSize += sizeof(uint32_t);
-  estSize += readTuples(str, ret.rawLine(), str.compressed());
+  estSize += readXSortedTuples(str, ret.rawLine(), str.compressed());
 
   return estSize;
 }
 
 // ____________________________________________________________________________
 template <typename W>
-size_t sj::TypedGeometryStore<W>::readTuples(
+size_t sj::TypedGeometryStore<W>::readXSortedTuples(
     RecordReader& str, std::vector<util::geo::XSortedTuple<int32_t>>& ret,
     bool compressed) {
   if (!compressed) {
@@ -1049,14 +1032,14 @@ size_t sj::TypedGeometryStore<W>::writeLine(
   str.write(reinterpret_cast<const char*>(&lastPoint), sizeof(uint32_t) * 2);
   ret += 2 * sizeof(uint32_t) * 2;
 
-  ret += writeTuples(geom.rawLine(), str);
+  ret += writeXSortedTuples(geom.rawLine(), str);
 
   return ret;
 }
 
 // ____________________________________________________________________________
 template <typename W>
-size_t sj::TypedGeometryStore<W>::writeTuples(
+size_t sj::TypedGeometryStore<W>::writeXSortedTuples(
     const std::vector<util::geo::XSortedTuple<int32_t>>& tuples,
     std::ostream& str) {
   std::vector<unsigned char> buf(10 + tuples.size() *
@@ -1123,6 +1106,70 @@ size_t sj::TypedGeometryStore<W>::writeTuples(
 
     x = t.p.getX();
     y = t.p.getY();
+  }
+
+  size_t written = c - buf.data();
+  str.write(reinterpret_cast<const char*>(buf.data()), written);
+
+  return written;
+}
+
+// ____________________________________________________________________________
+template <typename W>
+size_t sj::TypedGeometryStore<W>::readTuples(
+    RecordReader& str, std::vector<util::geo::I32Point>& ret, bool compressed) {
+  if (!compressed) {
+    // raw format of older versions
+    uint32_t size = 0;
+    str.read(reinterpret_cast<char*>(&size), sizeof(uint32_t));
+    ret.resize(size);
+
+    if (size) {
+      str.read(reinterpret_cast<char*>(&ret[0]),
+               size * sizeof(util::geo::I32Point));
+    }
+
+    return size * sizeof(util::geo::I32Point);
+  }
+
+  uint64_t size = str.readVarUInt();
+
+  if (size > str.remaining() / 2) {
+    throw std::runtime_error("Corrupt geometry store");
+  }
+
+  ret.resize(size);
+
+  int64_t x = 0;
+  int64_t y = 0;
+
+  for (auto& p : ret) {
+    x += str.readVarInt();
+    y += str.readVarInt();
+    p = util::geo::I32Point(static_cast<int32_t>(x), static_cast<int32_t>(y));
+  }
+
+  return size * sizeof(util::geo::I32Point);
+}
+
+// ____________________________________________________________________________
+template <typename W>
+size_t sj::TypedGeometryStore<W>::writeTuples(
+    const std::vector<util::geo::I32Point>& tuples, std::ostream& str) {
+  std::vector<unsigned char> buf(10 + tuples.size() * 2 * 5);
+
+  unsigned char* c = buf.data();
+
+  util::protobuf::writeVarUInt(tuples.size(), c);
+
+  int64_t x = 0;
+  int64_t y = 0;
+
+  for (const auto& p : tuples) {
+    util::protobuf::writeVarInt(p.getX() - x, c);
+    util::protobuf::writeVarInt(p.getY() - y, c);
+    x = p.getX();
+    y = p.getY();
   }
 
   size_t written = c - buf.data();
