@@ -967,11 +967,14 @@ size_t sj::TypedGeometryStore<W>::readTuples(
   // TODO: careful, resize initializes entire vector!
   ret.resize(size);
 
-  int64_t x = 0;
+  int64_t x = std::numeric_limits<int32_t>::min();
   int64_t y = 0;
 
   for (auto& t : ret) {
-    x += str.readVarInt();
+    x += str.readVarUInt();
+    if (x > std::numeric_limits<int32_t>::max()) {
+      throw std::runtime_error("Corrupt geometry store record");
+    }
     y += str.readVarInt();
     t.p = util::geo::I32Point(static_cast<int32_t>(x), static_cast<int32_t>(y));
 
@@ -1032,11 +1035,14 @@ size_t sj::TypedGeometryStore<W>::writeTuples(
 
   util::protobuf::writeVarUInt(tuples.size(), c);
 
-  int64_t x = 0;
+  // tuples are sorted by x, so dx can never be negative, this start value
+  // ensures that the first dx is also positive if the coord x itself is negat.
+  int64_t x = std::numeric_limits<int32_t>::min();
   int64_t y = 0;
 
   for (const auto& t : tuples) {
-    util::protobuf::writeVarInt(t.p.getX() - x, c);
+    if (t.p.getX() < x) throw std::runtime_error("Tuples not sorted by x");
+    util::protobuf::writeVarUInt(t.p.getX() - x, c);
     util::protobuf::writeVarInt(t.p.getY() - y, c);
     util::protobuf::writeVarInt(
         static_cast<int64_t>(t.other.getX()) - t.p.getX(), c);
