@@ -2453,8 +2453,18 @@ void Sweeper::processQueue(size_t t) {
     if (_cancelled) continue;
 
     try {
-      for (const auto& job : batch) {
+      size_t pf = 0;
+
+      for (size_t i = 0; i < batch.size(); i++) {
         if (_cancelled) break;
+
+        // prefetch until one past i+window size, but not outside the batch
+        size_t pfEnd = std::min(batch.size(), i + 1 + PREFETCH_WINDOW);
+        for (pf = std::max(pf, i + 1); pf < pfEnd; pf++) {
+          prefetch(batch[pf], &batch[pf - 1]);
+        }
+
+        const auto& job = batch[i];
 
         if (job.multiOut.empty()) {
           if (_cfg.computeDE9IM) {
@@ -2480,6 +2490,19 @@ void Sweeper::processQueue(size_t t) {
   }
 
   _atomicCurX[t] = _curX[t];
+}
+
+// _____________________________________________________________________________
+void Sweeper::prefetch(const Job& job, const Job* prev) const {
+  if (!job.multiOut.empty()) return;
+
+  // dont pre-fetch the boxvals twice if we have long runs of equal BVs
+  if (!prev || !prev->multiOut.empty() || prev->boxVal.id != job.boxVal.id ||
+      prev->boxVal.storeId != job.boxVal.storeId) {
+    _geomCache->prefetch(job.boxVal.id, job.boxVal.storeId);
+  }
+
+  _geomCache->prefetch(job.sweepVal.id, job.sweepVal.storeId);
 }
 
 // _____________________________________________________________________________

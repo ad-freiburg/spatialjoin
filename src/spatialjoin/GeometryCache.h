@@ -37,15 +37,17 @@ struct TypedGeometryCache {
         valSizes(numBuckets),
         mutexes(numBuckets),
         maxSize(maxSize),
-        maxNumElements(maxNumElements) {}
+        maxNumElements((maxNumElements + numBuckets - 1) / numBuckets) {}
 
   std::vector<std::list<std::pair<size_t, ValEntry<W>>>> vals;
   std::vector<std::unordered_map<
       size_t, typename std::list<std::pair<size_t, ValEntry<W>>>::iterator>>
       idMap;
   std::vector<size_t> valSizes;
+  std::atomic<size_t> totalSize{0};
   mutable std::vector<SharedMutex> mutexes;
 
+  // maxSize is over all buckets, maxNumElements per bucket
   size_t maxSize, maxNumElements;
 };
 
@@ -111,6 +113,8 @@ class GeometryCache {
 
   std::pair<size_t, size_t> size() const;
 
+  void prefetch(size_t id, size_t storeId = 0) const;
+
  private:
   // the caches for the geometries of a single GeometryStore
   struct StoreCaches {
@@ -152,6 +156,10 @@ class GeometryCache {
   std::shared_ptr<GeomId> getId(const TypedGeometryStore<W>& store,
                                 TypedGeometryCache<GeomId>& cache,
                                 size_t off) const;
+
+  template <typename W>
+  void prefetch(const TypedGeometryStore<W>& store,
+                const TypedGeometryCache<W>& cache, size_t off) const;
 
   template <typename W>
   std::shared_ptr<W> cache(TypedGeometryCache<W>& cache, size_t off, W&& val,

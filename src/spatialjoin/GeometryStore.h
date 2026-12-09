@@ -96,13 +96,15 @@ struct Point {
 };
 
 const static size_t WRITE_BUFF_SIZE = 1024 * 1024 * 4l;
+const static size_t READ_AHEAD = 4096;
 
-// header of the geometries, rawLen is after decompression, atm no compression
-// is used
+// header of the geometries, upper bit of rawLen is 1 if stored compressed
 struct RecordHeader {
   uint32_t storedLen;
   uint32_t rawLen;
 };
+
+const static uint32_t RECORD_COMPRESSED = static_cast<uint32_t>(1) << 31;
 
 // reads the payload of a single record from a mem buffer
 class RecordReader;
@@ -159,6 +161,8 @@ class TypedGeometryStore {
   // if true, all geometries are held in memory and must be retrieved via
   // getFromMem()
   bool inMemory() const { return _inMemory; }
+
+  void prefetch(size_t off) const;
 
   std::shared_ptr<W> getFromMem(size_t off) const {
     return _memStore.at(untypedId(off));
@@ -237,23 +241,17 @@ class TypedGeometryStore {
 #endif
   }
 
-  // the maximum payload size of a record that getId() has to read: the gid
-  // (at most 2^16 - 1 chars, with its length) and the sub id are serialized
-  // first, so the full record never has to be read
+  // the maximum payload size of a record that getId() has to read
   static const size_t MAX_ID_PAYLOAD =
-      sizeof(uint16_t) + std::numeric_limits<uint16_t>::max() + sizeof(size_t);
+      sizeof(uint16_t) + std::numeric_limits<uint16_t>::max() + 10;
 
-  // reads the record at off from disk, but at most maxLen bytes of its
-  // payload. The returned reader points into a thread-local buffer, which is
-  // valid until the next call of readRecord() of this thread
+  // reads the record at off from disk, but at most maxLen bytes
   RecordReader readRecord(size_t off, size_t maxLen) const;
 
-  // writes payload as a record (header followed by payload) to str, returns
-  // the number of bytes written
+  // writes payload to str, returns the number of bytes written
   static size_t writeRecord(const std::string& payload, std::ostream& str);
 
-  // writes the records of all geometries held in memory to str, checking that
-  // each record ends up at its offset
+  // writes the records of all geometries held in memory to str
   void writeMemStore(std::ostream& str) const;
 
   // the geometry type the IDs returned by add() are tagged with
@@ -263,6 +261,23 @@ class TypedGeometryStore {
                           std::ostream& str);
 
   size_t readPoly(RecordReader& str, util::geo::I32XSortedPolygon& ret) const;
+
+  static size_t readXSortedTuples(
+      RecordReader& str, std::vector<util::geo::XSortedTuple<int32_t>>& ret);
+  static size_t writeXSortedTuples(
+      const std::vector<util::geo::XSortedTuple<int32_t>>& tuples,
+      std::ostream& str);
+  static size_t readTuples(RecordReader& str,
+                           std::vector<util::geo::I32Point>& ret);
+  static size_t writeTuples(const std::vector<util::geo::I32Point>& tuples,
+                            std::ostream& str);
+  static size_t readBoxIds(RecordReader& str, sj::boxids::BoxIdList& ret);
+  static size_t writeBoxIds(const sj::boxids::BoxIdList& boxIds,
+                            std::ostream& str);
+  static size_t readBoxVals(RecordReader& str, std::vector<BoxVal>& ret);
+  static size_t writeBoxVals(const std::vector<BoxVal>& vals,
+                             std::ostream& str);
+
   static size_t writePoly(const util::geo::I32XSortedPolygon& ret,
                           std::ostream& str);
 

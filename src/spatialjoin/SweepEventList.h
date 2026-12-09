@@ -205,6 +205,9 @@ class BoxVal {
     return !(isSimpleLine(type()) || type() == FOLDED_BOX_POLYGON);
   }
 
+  const int32_t* rawExt() const { return _ext; }
+  void setRawExt(const int32_t* ext) { memcpy(_ext, ext, sizeof(_ext)); }
+
  private:
   static util::geo::I32Point rot45(const util::geo::I32Point& p) {
     return util::geo::rotateSinCos(p, SIN45, COS45, util::geo::I32Point(0, 0));
@@ -406,6 +409,17 @@ inline std::pair<BoxVal, BoxVal> getSweepEvents(
     const util::geo::I32Point& rightPoint = {}) {
   return getSweepEvents(meta.id, meta.bbox, meta.box45, meta.numAnchors,
                         storeId, rightPoint);
+}
+
+// _____________________________________________________________________________
+inline BoxVal outFromIn(const BoxVal& in, int32_t val,
+                        const util::geo::I32Point& p) {
+  BoxVal out(in.id(), in.loY(), in.upY(), val, true, in.storeId(),
+             in.hasB45() ? p : in.otherPoint());
+  out.setNumAnchors(in.numAnchors());
+  out.setRawExt(in.rawExt());
+  out.setOtherPoint(in.point());
+  return out;
 }
 
 // _____________________________________________________________________________

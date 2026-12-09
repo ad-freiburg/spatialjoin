@@ -36,6 +36,8 @@
 
 namespace sj {
 
+const static size_t PREFETCH_WINDOW = 128;
+
 struct SweepVal {
   SweepVal(size_t id) : id(id), side(false), storeId(0) {}
   SweepVal(size_t id, util::geo::I32Box b45, util::geo::I32Point point,
@@ -310,6 +312,8 @@ class Sweeper {
   void selfCheck(const std::string& a, size_t subId, GeomOrigin origin,
                  GeomType type, size_t t);
   void processQueue(size_t t);
+
+  void prefetch(const Job& job, const Job* prev) const;
 
   bool notOverlaps(const std::string& a, bool aSide, const std::string& b);
   bool coversAll(const std::string& a, const std::string& b, bool bSide);

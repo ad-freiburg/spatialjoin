@@ -18,9 +18,12 @@ struct SpatialJoinCfg {
   size_t numThreads =
       std::max<size_t>(1, std::thread::hardware_concurrency());
   size_t numCacheBuckets =
-      std::max<size_t>(1, std::thread::hardware_concurrency());
-  size_t geomCacheMaxSize = 100 * 1000 * 1000;  // in bytes
-  size_t geomCacheMaxNumElements = 10000;
+      64 * std::max<size_t>(1, std::thread::hardware_concurrency());
+  size_t geomCacheMaxSize =
+      std::max<size_t>(1, std::thread::hardware_concurrency()) * 100 * 1000 *
+      1000;  // bytes
+  size_t geomCacheMaxNumElements =
+      std::max<size_t>(1, std::thread::hardware_concurrency()) * 10000;
   std::string sepIsect = " intersects ";
   std::string sepContains = " contains ";
   std::string sepCovers = " covers ";

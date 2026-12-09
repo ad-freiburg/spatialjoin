@@ -118,9 +118,60 @@ std::shared_ptr<sj::GeomId> GeometryCache::getId(
 
 // _____________________________________________________________________________
 template <typename W>
+void GeometryCache::prefetch(const TypedGeometryStore<W>& store,
+                             const TypedGeometryCache<W>& cache,
+                             size_t off) const {
+  if (store.inMemory()) return;
+
+  size_t cid = off % _cfg.numCacheBuckets;
+
+  {
+    // check whether we already have the geom in cache, if so dont prefetch
+    SharedLock lock(cache.mutexes[cid]);
+    if (cache.idMap[cid].count(off)) return;
+  }
+
+  store.prefetch(off);
+}
+
+// _____________________________________________________________________________
+void GeometryCache::prefetch(size_t id, size_t storeId) const {
+  const auto& store = *_stores.at(storeId);
+  const auto& caches = *_caches.at(storeId);
+  const size_t off = untypedId(id);
+
+  switch (idType(id)) {
+    case POLYGON:
+      prefetch(store.areaStore(), caches.areaCache, off);
+      break;
+    case SIMPLE_POLYGON:
+      prefetch(store.simpleAreaStore(), caches.simpleAreaCache, off);
+      break;
+    case LINE:
+      prefetch(store.lineStore(), caches.lineCache, off);
+      break;
+    case SIMPLE_LINE_RISING:
+    case SIMPLE_LINE_FALLING:
+      prefetch(store.simpleLineStore(), caches.simpleLineCache, off);
+      break;
+    case POINT:
+      prefetch(store.pointStore(), caches.pointCache, off);
+      break;
+    default:
+      break;
+  }
+}
+
+// _____________________________________________________________________________
+template <typename W>
 std::shared_ptr<W> GeometryCache::cache(TypedGeometryCache<W>& cache,
                                         size_t off, W&& val, size_t estSize,
                                         size_t cid) const {
+  auto ptr = std::make_shared<W>(std::move(val));
+
+  // elements dropped from the cache
+  std::list<std::pair<size_t, ValEntry<W>>> evicted;
+
   ExclusiveLock lock(cache.mutexes[cid]);
 
   // another thread may have inserted the value while we were reading it,
@@ -135,10 +186,10 @@ std::shared_ptr<W> GeometryCache::cache(TypedGeometryCache<W>& cache,
 
   // while the cache is too large or has too many elements, evict the last
   // element
-  while (vals.size() > 0 &&
-         ((cache.maxSize > 0 && cache.valSizes[cid] > cache.maxSize) ||
-          (cache.maxNumElements > 0 &&
-           vals.size() >= cache.maxNumElements))) {
+  while ((vals.size() > 1 && cache.maxSize > 0 &&
+          cache.totalSize.load(std::memory_order_relaxed) > cache.maxSize) ||
+         (vals.size() > 0 && cache.maxNumElements > 0 &&
+          vals.size() >= cache.maxNumElements)) {
     auto last = std::prev(vals.end());
     if (last->second.touched.load(std::memory_order_relaxed)) {
       last->second.touched.store(false, std::memory_order_relaxed);
@@ -146,17 +197,22 @@ std::shared_ptr<W> GeometryCache::cache(TypedGeometryCache<W>& cache,
       continue;
     }
     cache.valSizes[cid] -= last->second.estimatedSize;
+    cache.totalSize.fetch_sub(last->second.estimatedSize,
+                              std::memory_order_relaxed);
     cache.idMap[cid].erase(last->first);
-    vals.pop_back();
+
+    // dont immediately free, we are still under an exlusive lock here,
+    // freed when evicted is destroyed at the end of this method
+    evicted.splice(evicted.begin(), vals, last);
   }
 
   // push value to front
   vals.emplace_front(std::piecewise_construct, std::forward_as_tuple(off),
-                     std::forward_as_tuple(
-                         estSize, std::make_shared<W>(std::move(val))));
+                     std::forward_as_tuple(estSize, std::move(ptr)));
 
   // increase total estimated size
   cache.valSizes[cid] += estSize;
+  cache.totalSize.fetch_add(estSize, std::memory_order_relaxed);
 
   // set map to front iterator
   cache.idMap[cid][off] = vals.begin();
