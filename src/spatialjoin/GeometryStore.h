@@ -263,22 +263,18 @@ class TypedGeometryStore {
   size_t readPoly(RecordReader& str, util::geo::I32XSortedPolygon& ret) const;
 
   static size_t readXSortedTuples(
-      RecordReader& str, std::vector<util::geo::XSortedTuple<int32_t>>& ret,
-      bool compressed);
+      RecordReader& str, std::vector<util::geo::XSortedTuple<int32_t>>& ret);
   static size_t writeXSortedTuples(
       const std::vector<util::geo::XSortedTuple<int32_t>>& tuples,
       std::ostream& str);
   static size_t readTuples(RecordReader& str,
-                           std::vector<util::geo::I32Point>& ret,
-                           bool compressed);
+                           std::vector<util::geo::I32Point>& ret);
   static size_t writeTuples(const std::vector<util::geo::I32Point>& tuples,
                             std::ostream& str);
-  static size_t readBoxIds(RecordReader& str, sj::boxids::BoxIdList& ret,
-                           bool compressed);
+  static size_t readBoxIds(RecordReader& str, sj::boxids::BoxIdList& ret);
   static size_t writeBoxIds(const sj::boxids::BoxIdList& boxIds,
                             std::ostream& str);
-  static size_t readBoxVals(RecordReader& str, std::vector<BoxVal>& ret,
-                            bool compressed);
+  static size_t readBoxVals(RecordReader& str, std::vector<BoxVal>& ret);
   static size_t writeBoxVals(const std::vector<BoxVal>& vals,
                              std::ostream& str);
 

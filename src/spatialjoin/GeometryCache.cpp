@@ -186,11 +186,10 @@ std::shared_ptr<W> GeometryCache::cache(TypedGeometryCache<W>& cache,
 
   // while the cache is too large or has too many elements, evict the last
   // element
-  while (vals.size() > 0 &&
-         ((cache.maxSize > 0 &&
-           cache.totalSize.load(std::memory_order_relaxed) > cache.maxSize) ||
-          (cache.maxNumElements > 0 &&
-           vals.size() >= cache.maxNumElements))) {
+  while ((vals.size() > 1 && cache.maxSize > 0 &&
+          cache.totalSize.load(std::memory_order_relaxed) > cache.maxSize) ||
+         (vals.size() > 0 && cache.maxNumElements > 0 &&
+          vals.size() >= cache.maxNumElements)) {
     auto last = std::prev(vals.end());
     if (last->second.touched.load(std::memory_order_relaxed)) {
       last->second.touched.store(false, std::memory_order_relaxed);

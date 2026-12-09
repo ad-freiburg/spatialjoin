@@ -2458,7 +2458,7 @@ void Sweeper::processQueue(size_t t) {
       for (size_t i = 0; i < batch.size(); i++) {
         if (_cancelled) break;
 
-	// prefetch until one past i+window size, but not outside the batch
+        // prefetch until one past i+window size, but not outside the batch
         size_t pfEnd = std::min(batch.size(), i + 1 + PREFETCH_WINDOW);
         for (pf = std::max(pf, i + 1); pf < pfEnd; pf++) {
           prefetch(batch[pf], &batch[pf - 1]);
