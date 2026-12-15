@@ -13,6 +13,7 @@
 #include "WKTParse.h"
 #include "util/Misc.h"
 #include "util/geo/Geo.h"
+#include "util/geo/DE9IMatrix.h"
 #include "util/log/Log.h"
 
 using sj::GeometryCache;
@@ -363,14 +364,9 @@ int main(int argc, char** argv) {
   }
 
   std::function<void(size_t, const char*, size_t, const char*, size_t,
-                     const char*, size_t)>
+                     const uint64_t)>
       writeRelCb;
 
-  if (outWriter.getOutMode() != sj::OutMode::NONE)
-    writeRelCb = [&outWriter](size_t t, const char* a, size_t an, const char* b,
-                              size_t bn, const char* pred, size_t predn) {
-      outWriter.writeRelCb(t, a, an, b, bn, pred, predn);
-    };
 
   sj::SpatialJoinCfg cfg;
   cfg.numThreads = numThreads;
@@ -392,6 +388,52 @@ int main(int argc, char** argv) {
   cfg.haversineApprox = haversineApprox;
   cfg.computeDE9IM = computeDE9IM;
   cfg.de9imFilter = de9imFilter;
+
+  if (outWriter.getOutMode() != sj::OutMode::NONE && !computeDE9IM && withinDist < 0)
+    writeRelCb = [&outWriter, &cfg](size_t t, const char* a, size_t an, const char* b,
+                              size_t bn, const uint64_t pred) {
+      util::geo::DE9IMatrix de9im(pred);
+      if (de9im.intersects()) {
+        outWriter.writeRelCb(t, a, an, b, bn, cfg.sepIsect.c_str(), cfg.sepIsect.size());
+      }
+      if (de9im.contains()) {
+        outWriter.writeRelCb(t, a, an, b, bn, cfg.sepContains.c_str(), cfg.sepContains.size());
+      }
+      if (de9im.covers()) {
+        outWriter.writeRelCb(t, a, an, b, bn, cfg.sepCovers.c_str(), cfg.sepCovers.size());
+      }
+      if (de9im.touches()) {
+        outWriter.writeRelCb(t, a, an, b, bn, cfg.sepTouches.c_str(), cfg.sepTouches.size());
+      }
+      if (de9im.equals()) {
+        outWriter.writeRelCb(t, a, an, b, bn, cfg.sepEquals.c_str(), cfg.sepEquals.size());
+      }
+      if (de9im.overlaps02()) {
+        // TODO: this is only correct for polygons/points, not for lines!!
+        outWriter.writeRelCb(t, a, an, b, bn, cfg.sepOverlaps.c_str(), cfg.sepOverlaps.size());
+      }
+      // if (de9im.crosses()) {
+        // outWriter.writeRelCb(t, a, an, b, bn, cfg.sepCrosses.c_str(), cfg.sepCrosses.size());
+      // }
+    };
+
+  if (outWriter.getOutMode() != sj::OutMode::NONE && computeDE9IM)
+    writeRelCb = [&outWriter, &cfg](size_t t, const char* a, size_t an, const char* b,
+                              size_t bn, const uint64_t pred) {
+      util::geo::DE9IMatrix de9im(pred);
+      std::string de9imStr = "\t" + de9im.toString() + "\t";
+      outWriter.writeRelCb(t, a, an, b, bn, de9imStr.c_str(), de9imStr.size());
+    };
+
+  if (outWriter.getOutMode() != sj::OutMode::NONE && withinDist >= 0)
+    writeRelCb = [&outWriter, &cfg](size_t t, const char* a, size_t an, const char* b,
+                              size_t bn, const uint64_t pred) {
+      double dist;
+      std::memcpy(&dist, &pred, sizeof(dist));
+      std::string dStr = "\t" + util::formatFloat(dist, 4) + "\t";
+      outWriter.writeRelCb(t, a, an, b, bn, dStr.c_str(), dStr.size());
+    };
+
   cfg.writeRelCb = writeRelCb;
 
   if (printStats) cfg.statsCb = [](const std::string& s) { std::cerr << s; };

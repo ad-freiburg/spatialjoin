@@ -145,8 +145,7 @@ class Sweeper {
       : _cfg(cfg),
         _geomCache(geomCache),
         _jobs(std::max<size_t>(1, 2 * cfg.numThreads)),
-        _dontNeedFullDE9IM(!_cfg.computeDE9IM &&
-                           _cfg.de9imFilter == util::geo::FANY) {
+        _dontNeedFullDE9IM(_cfg.de9imFilter == util::geo::FANY) {
     if (cfg.numThreads == 0)
       throw std::runtime_error("Need at least one worker thread");
   }
@@ -257,21 +256,8 @@ class Sweeper {
   void multiOut(size_t t, const std::string& gid, GeomOrigin origin);
   void clearMultis(bool force);
 
-  void writeIntersect(size_t t, const std::string& a, size_t aSub,
-                      GeomOrigin aOrig, const std::string& b, size_t bSub,
-                      GeomOrigin bOrig, bool expandB = true,
-                      bool selfExp = false);
   void writeRel(size_t t, const std::string& a, bool aSide,
-                const std::string& b, bool bSide, const std::string& pred);
-  void writeContains(size_t t, const std::string& a, size_t aSub,
-                     GeomOrigin aOrig, const std::string& b, size_t bSub,
-                     GeomOrigin bOrig, bool expandB = true);
-  void writeCovers(size_t t, const std::string& a, size_t aSub,
-                   GeomOrigin aOrig, const std::string& b, size_t bSub,
-                   GeomOrigin bOrig, bool expandB = true);
-  void writeEquals(size_t t, const std::string& a, size_t aSub,
-                   GeomOrigin aOrig, const std::string& b, size_t bSub,
-                   GeomOrigin bOrig, bool expandB = true, bool selfExp = false);
+                const std::string& b, bool bSide, const uint64_t pred);
   void writeDE9IM(size_t t, const std::string& a, size_t aSub, GeomOrigin aOrig,
                   const std::string& b, size_t bSub, GeomOrigin bOrig,
                   util::geo::DE9IMatrix de9im, bool expandB = true,
@@ -279,32 +265,7 @@ class Sweeper {
   void writeDist(size_t t, const std::string& a, size_t aSub, GeomOrigin aOrig,
                  const std::string& b, size_t bSub, GeomOrigin bOrig,
                  double dist, bool expandB = true, bool selfExp = false);
-  void writeTouches(size_t t, const std::string& a, size_t aSub,
-                    GeomOrigin aOrig, const std::string& b, size_t bSub,
-                    GeomOrigin bOrig, bool expandB = true);
-  void writeNotTouches(size_t t, const std::string& a, size_t aSub,
-                       GeomOrigin aOrig, const std::string& b, size_t bSub,
-                       GeomOrigin bOrig, bool expandB = true);
 
-  void writeOverlaps(size_t t, const std::string& a, size_t aSub,
-                     GeomOrigin aOrig, const std::string& b, size_t bSub,
-                     GeomOrigin bOrig, bool expandB = true);
-  void writeNotOverlaps(size_t t, const std::string& a, size_t aSub,
-                        GeomOrigin aOrig, const std::string& b, size_t bSub,
-                        GeomOrigin bOrig, bool expandB = true,
-                        bool expandRefs = true);
-
-  void writeCrosses(size_t t, const std::string& a, size_t aSub,
-                    GeomOrigin aOrig, const std::string& b, size_t bSub,
-                    GeomOrigin bOrig, bool expandB = true);
-  void writeNotCrosses(size_t t, const std::string& a, size_t aSub,
-                       GeomOrigin aOrig, const std::string& b, size_t bSub,
-                       GeomOrigin bOrig, bool expandB = true);
-  void writeCrossesOneWay(size_t t, const std::string& a, size_t aSub,
-                          GeomOrigin aOrig, const std::string& b, size_t bSub,
-                          GeomOrigin bOrig, bool expandB = true);
-
-  void doCheck(JobVal cur, JobVal sv, size_t t);
   void doDistCheck(JobVal cur, JobVal sv, size_t t);
   void doDE9IMCheck(JobVal cur, JobVal sv, size_t t);
   // the self check of the referenced geometry of self check event cur
