@@ -5,7 +5,6 @@
 #include <iostream>
 #include <memory>
 
-#include "BoxIds.h"
 #include "GeometryCache.h"
 #include "OutputWriter.h"
 #include "SpatialJoinCfg.h"
@@ -362,16 +361,6 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  std::function<void(size_t, const char*, size_t, const char*, size_t,
-                     const char*, size_t)>
-      writeRelCb;
-
-  if (outWriter.getOutMode() != sj::OutMode::NONE)
-    writeRelCb = [&outWriter](size_t t, const char* a, size_t an, const char* b,
-                              size_t bn, const char* pred, size_t predn) {
-      outWriter.writeRelCb(t, a, an, b, bn, pred, predn);
-    };
-
   sj::SpatialJoinCfg cfg;
   cfg.numThreads = numThreads;
   cfg.numCacheBuckets = numCacheBuckets;
@@ -392,7 +381,26 @@ int main(int argc, char** argv) {
   cfg.haversineApprox = haversineApprox;
   cfg.computeDE9IM = computeDE9IM;
   cfg.de9imFilter = de9imFilter;
-  cfg.writeRelCb = writeRelCb;
+
+  if (outWriter.getOutMode() != sj::OutMode::NONE) {
+    if (withinDist >= 0) {
+      cfg.writeRelCb = [&outWriter](size_t t, const char* a, size_t an,
+                                    const char* b, size_t bn, uint64_t pred) {
+        outWriter.writeRelCbDist(t, a, an, b, bn, pred);
+      };
+    } else if (computeDE9IM) {
+      cfg.writeRelCb = [&outWriter](size_t t, const char* a, size_t an,
+                                    const char* b, size_t bn, uint64_t pred) {
+        outWriter.writeRelCbDE9IM(t, a, an, b, bn, pred);
+      };
+    } else {
+      cfg.writeRelCb = [&outWriter, &cfg](size_t t, const char* a, size_t an,
+                                          const char* b, size_t bn,
+                                          uint64_t pred) {
+        outWriter.writeRelCbRelations(t, a, an, b, bn, pred, cfg);
+      };
+    }
+  }
 
   if (printStats) cfg.statsCb = [](const std::string& s) { std::cerr << s; };
 

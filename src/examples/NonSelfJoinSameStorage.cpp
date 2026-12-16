@@ -31,9 +31,9 @@ int main(int argc, char** argv) {
   sj::OutputWriter out(cfg.numThreads, "", "\n", "", ".");
 
   // called by sweeper for each relation found (by thread t)
-  cfg.writeRelCb = [&out](size_t t, const char* a, size_t an, const char* b,
-                          size_t bn, const char* pred, size_t predn) {
-    out.writeRelCb(t, a, an, b, bn, pred, predn);
+  cfg.writeRelCb = [&out, &cfg](size_t t, const char* a, size_t an,
+                                const char* b, size_t bn, uint64_t pred) {
+    out.writeRelCbRelations(t, a, an, b, bn, pred, cfg);
   };
 
   sj::GeometryStore store(cfg, dir, prefix, false);

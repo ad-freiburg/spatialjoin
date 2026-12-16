@@ -11,9 +11,12 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstring>
 #include <iostream>
 
+#include "SpatialJoinCfg.h"
 #include "util/Misc.h"
+#include "util/geo/DE9IMatrix.h"
 
 #ifndef SPATIALJOIN_NO_BZIP2
 #include <bzlib.h>
@@ -368,6 +371,48 @@ class OutputWriter {
       }
       writeRelToBuf(t, a, an, b, bn, pred, predn);
     }
+  }
+
+  void writeRelCbDE9IM(size_t t, const char* a, size_t an, const char* b,
+                       size_t bn, uint64_t pred) {
+    const util::geo::DE9IMatrixDim de9im(static_cast<uint32_t>(pred));
+    const std::string predStr = "\t" + de9im.toString() + "\t";
+    writeRelCb(t, a, an, b, bn, predStr.c_str(), predStr.size());
+  }
+
+  void writeRelCbRelations(size_t t, const char* a, size_t an, const char* b,
+                           size_t bn, uint64_t pred,
+                           const SpatialJoinCfg& cfg) {
+    const util::geo::DE9IMatrixDim de9im(static_cast<uint32_t>(pred));
+    if (de9im.intersects()) {
+      writeRelCb(t, a, an, b, bn, cfg.sepIsect.c_str(), cfg.sepIsect.size());
+    }
+    if (de9im.contains()) {
+      writeRelCb(t, a, an, b, bn, cfg.sepContains.c_str(), cfg.sepContains.size());
+    }
+    if (de9im.covers()) {
+      writeRelCb(t, a, an, b, bn, cfg.sepCovers.c_str(), cfg.sepCovers.size());
+    }
+    if (de9im.touches()) {
+      writeRelCb(t, a, an, b, bn, cfg.sepTouches.c_str(), cfg.sepTouches.size());
+    }
+    if (de9im.equals()) {
+      writeRelCb(t, a, an, b, bn, cfg.sepEquals.c_str(), cfg.sepEquals.size());
+    }
+    if (de9im.overlaps()) {
+      writeRelCb(t, a, an, b, bn, cfg.sepOverlaps.c_str(), cfg.sepOverlaps.size());
+    }
+    if (de9im.crosses()) {
+      writeRelCb(t, a, an, b, bn, cfg.sepCrosses.c_str(), cfg.sepCrosses.size());
+    }
+  }
+
+  void writeRelCbDist(size_t t, const char* a, size_t an, const char* b,
+                      size_t bn, uint64_t pred) {
+    double dist;
+    std::memcpy(&dist, &pred, sizeof(dist));
+    const std::string predStr = "\t" + util::formatFloat(dist, 4) + "\t";
+    writeRelCb(t, a, an, b, bn, predStr.c_str(), predStr.size());
   }
 
  private:

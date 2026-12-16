@@ -40,7 +40,7 @@ struct SpatialJoinCfg {
   bool computeDE9IM = false;
   util::geo::DE9IMFilter de9imFilter;
   std::function<void(size_t t, const char* a, size_t an, const char* b,
-                     size_t bn, const char* pred, size_t predn)>
+                     size_t bn, const uint64_t pred)>
       writeRelCb;
   std::function<void(const std::string&)> logCb;
   std::function<void(const std::string&)> statsCb;

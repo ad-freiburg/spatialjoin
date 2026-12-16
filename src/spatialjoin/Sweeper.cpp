@@ -1,74 +1,38 @@
-#include <errno.h>
-#include <stdio.h>
-#include <unistd.h>
-#ifndef SPATIALJOIN_NO_ZLIB
-#include <zlib.h>
-#endif
-
-#ifndef SPATIALJOIN_NO_BZIP2
-#include <bzlib.h>
-#endif
+#include "Sweeper.h"
 
 #include <algorithm>
-#include <cassert>
-#include <climits>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <set>
-#include <sstream>
+#include <limits>
+#include <thread>
 
 #include "BoxIds.h"
 #include "SweepEventList.h"
-#include "Sweeper.h"
 #include "util/Misc.h"
-#include "util/geo/IntervalIdx.h"
-#include "util/log/Log.h"
 
-using sj::GeomCheckRes;
 using sj::GeomType;
+using sj::SubDE9IM;
 using sj::Sweeper;
 using sj::boxids::boxIdIsect;
 using sj::boxids::boxIdIsectPadded;
 using sj::boxids::BoxIdList;
 using sj::boxids::getBoxId;
-using sj::boxids::getBoxIds;
 using sj::boxids::inCellWithPadding;
-using sj::boxids::packBoxIds;
-using util::preadAll;
-using util::pwriteAll;
-using util::readAll;
-using util::writeAll;
-using util::geo::area;
 using util::geo::DE9IM;
 using util::geo::DPoint;
-using util::geo::FPoint;
 using util::geo::getBoundingBox;
 using util::geo::I32Box;
-using util::geo::I32Line;
-using util::geo::I32MultiLine;
-using util::geo::I32MultiPoint;
-using util::geo::I32MultiPolygon;
 using util::geo::I32Point;
-using util::geo::I32Polygon;
 using util::geo::I32XSortedLine;
 using util::geo::I32XSortedPolygon;
-using util::geo::intersectsContainsCovers;
-using util::geo::intersectsCovers;
 using util::geo::LineSegment;
 using util::geo::Point;
 using util::geo::webMercToLatLng;
-using util::LogLevel::DEBUG;
-using util::LogLevel::ERROR;
-using util::LogLevel::INFO;
-using util::LogLevel::VDEBUG;
-using util::LogLevel::WARN;
 
 // _____________________________________________________________________________
 void Sweeper::clearMultis(bool force) {
   JobBatch curBatch;
-  size_t batchSize = _cfg.withinDist >= 0 || _cfg.computeDE9IM ? 10 : 1000;
+  size_t batchSize = 500;
   int32_t curMinThreadX = std::numeric_limits<int32_t>::max();
 
   for (size_t i = 0; i < _cfg.numThreads; i++) {
@@ -105,14 +69,16 @@ void Sweeper::clearMultis(bool force) {
 std::vector<sj::BoxVal> Sweeper::multiIn(const BoxVal& multiIn, bool side) {
   auto multi = store(multiIn.storeId()).multiStore().getMulti(getId(multiIn));
 
-  // the number of members, and the rightmost point of the OUT events
-  size_t subSize = 0;
+  // the number of members **per dimension**
+  std::array<size_t, 3> subDims{};
+
+  // the rightmost point of the OUT events
   util::geo::I32Point rightPoint;
   bool hasRightPoint = false;
 
   for (const auto& event : multi.events) {
     if (event.in()) {
-      subSize++;
+      subDims[isArea(event.type()) ? 2 : isLine(event.type()) ? 1 : 0]++;
     } else if (!hasRightPoint || event.point().getX() > rightPoint.getX()) {
       rightPoint = event.point();
       hasRightPoint = true;
@@ -121,7 +87,7 @@ std::vector<sj::BoxVal> Sweeper::multiIn(const BoxVal& multiIn, bool side) {
 
   {
     ExclusiveLock lock(_multiMetaMtx);
-    _subSizes[side][multi.id] = subSize;
+    _subDims[side][multi.id] = subDims;
     _multiRightPoint[side][multi.id] = rightPoint;
   }
 
@@ -188,285 +154,116 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
           std::make_pair(sideB, a.first) < std::make_pair(sideA, gidA))
         continue;
 
-      const auto& dStr = util::formatFloat(a.second, 4);
-      writeRel(tOut, gidA, sideA, a.first, sideB, "\t" + dStr + "\t");
-      writeRel(tOut, a.first, sideB, gidA, sideA, "\t" + dStr + "\t");
+      uint64_t distBits;
+      std::memcpy(&distBits, &a.second, sizeof(distBits));
+      writeRel(tOut, gidA, sideA, a.first, sideB, distBits);
+      writeRel(tOut, a.first, sideB, gidA, sideA, distBits);
     }
     return;
   }
 
   // collect DE9IM, if requested
-  if (_cfg.computeDE9IM) {
-    std::map<std::string, util::geo::DE9IMatrix> subDE9IM;
+  std::map<std::string, SubDE9IM> subDE9IM;
 
-    for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-      std::map<std::string, util::geo::DE9IMatrix> cur;
-      {
-        std::unique_lock<std::mutex> lock(_mutsDE9IM[t]);
-        auto i = _subDE9IM[sideA][t].find(gidA);
-        if (i == _subDE9IM[sideA][t].end()) continue;
+  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
+    std::map<std::string, SubDE9IM> cur;
+    {
+      std::unique_lock<std::mutex> lock(_mutsDE9IM[t]);
+      auto i = _subDE9IM[sideA][t].find(gidA);
+      if (i == _subDE9IM[sideA][t].end()) continue;
 
-        // swap i->second into cur, is deleted anyhow, and free
-        // the lock immediately after
-        cur.swap(i->second);
-        _subDE9IM[sideA][t].erase(i);
-      }
+      // swap i->second into cur, is deleted anyhow, and free
+      // the lock immediately after
+      cur.swap(i->second);
+      _subDE9IM[sideA][t].erase(i);
+    }
 
-      if (subDE9IM.empty()) {
-        subDE9IM.swap(cur);
-        continue;
-      }
+    if (subDE9IM.empty()) {
+      subDE9IM.swap(cur);
+      continue;
+    }
 
-      // aggregate over the parts of gidA, see writeDE9IM()
-      auto it = subDE9IM.begin();
-      for (const auto& a : cur) {
-        while (it != subDE9IM.end() && it->first < a.first) it++;
-        if (it != subDE9IM.end() && it->first == a.first) {
-          if (isMulti(a.first, sideB)) {
-            it->second.elementwiseMax(a.second);
-          } else {
-            it->second.uniteRowGeoms(a.second);
-          }
+    // aggregate over the parts of gidA, see writeDE9IM()
+    auto it = subDE9IM.begin();
+    for (const auto& a : cur) {
+      while (it != subDE9IM.end() && it->first < a.first) it++;
+      if (it != subDE9IM.end() && it->first == a.first) {
+        if (isMulti(a.first, sideB)) {
+          it->second.m.elementwiseMax(a.second.m);
         } else {
-          it = subDE9IM.emplace_hint(it, a.first, a.second);
+          it->second.m.uniteRowGeoms(a.second.m);
         }
-      }
-    }
 
-    for (const auto& a : subDE9IM) {
-      // avoid double writing of de9im matrix
-      if (isMulti(a.first, sideB) &&
-          std::make_pair(sideB, a.first) < std::make_pair(sideA, gidA))
-        continue;
-
-      if (_cfg.de9imFilter.matches(a.second)) {
-        writeRel(tOut, gidA, sideA, a.first, sideB,
-                 "\t" + a.second.toString() + "\t");
-        _relStats[tOut].de9im++;
-      }
-      if (_cfg.de9imFilter.matches(a.second.transpose())) {
-        writeRel(tOut, a.first, sideB, gidA, sideA,
-                 "\t" + a.second.transpose().toString() + "\t");
-        _relStats[tOut].de9im++;
-      }
-    }
-    return;
-  }
-
-  std::unordered_map<std::string, size_t> subContains, subCovered;
-
-  // per partner, the number of members of gidA equal to a member of the
-  // partner, and the number of members of the partner equal to a member of
-  // gidA
-  std::unordered_map<std::string, size_t> subEqualsA, subEqualsB;
-
-  // collect equals
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsEquals[t]);
-    auto i = _subEquals[sideA][t].find(gidA);
-    if (i != _subEquals[sideA][t].end()) {
-      for (const auto& a : i->second) {
-        subEqualsA[a.first] += a.second.size();
-        auto j = _subEquals[sideB][t].find(a.first);
-        if (j != _subEquals[sideB][t].end()) {
-          auto k = j->second.find(gidA);
-          if (k != j->second.end()) {
-            subEqualsB[a.first] += k->second.size();
-            j->second.erase(gidA);
-          }
+        // for each dimension!
+        for (size_t d = 0; d < 3; d++) {
+          const auto& subs = a.second;
+          it->second.subsA[d].insert(subs.subsA[d].begin(),
+                                     subs.subsA[d].end());
+          it->second.subsB[d].insert(subs.subsB[d].begin(),
+                                     subs.subsB[d].end());
         }
-      }
-      _subEquals[sideA][t].erase(i);
-    }
-  }
-
-  // collect contains
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsContains[t]);
-    auto i = _subContains[sideA][t].find(gidA);
-    if (i != _subContains[sideA][t].end()) {
-      for (const auto& a : i->second) {
-        subContains[a.first] += a.second.size();
-      }
-      _subContains[sideA][t].erase(i);
-    }
-  }
-
-  // collect covers
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsCovers[t]);
-    auto i = _subCovered[sideA][t].find(gidA);
-    if (i != _subCovered[sideA][t].end()) {
-      for (const auto& a : i->second) {
-        subCovered[a.first] += a.second.size();
-      }
-      _subCovered[sideA][t].erase(i);
-    }
-  }
-
-  // write equals
-  for (auto i : subEqualsA) {
-    if (i.second == subSize(gidA, sideA) &&
-        subEqualsB[i.first] == subSize(i.first, sideB)) {
-      writeRel(tOut, i.first, sideB, gidA, sideA, _cfg.sepEquals);
-      _relStats[tOut].equals++;
-      writeRel(tOut, gidA, sideA, i.first, sideB, _cfg.sepEquals);
-      _relStats[tOut].equals++;
-    }
-  }
-
-  // write contains
-  for (auto i : subContains) {
-    if (i.second == subSize(gidA, sideA)) {
-      writeRel(tOut, i.first, sideB, gidA, sideA, _cfg.sepContains);
-      _relStats[tOut].contains++;
-    }
-  }
-
-  // write covers
-  for (auto i : subCovered) {
-    if (i.second == subSize(gidA, sideA)) {
-      // CAREFUL: sub IDs are only flags here!!
-      writeNotOverlaps(tOut, i.first, isMulti(i.first, sideB) ? 1 : 0,
-                       {sideB, 0}, gidA, 1, originA, false, false);
-      writeRel(tOut, i.first, sideB, gidA, sideA, _cfg.sepCovers);
-      _relStats[tOut].covers++;
-    }
-  }
-
-  // write touches, aggregate first to avoid locking during I/O
-  std::vector<std::pair<std::string, std::string>> touchesTmp;
-  std::set<std::string> touchesPartners;
-
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsTouches[t]);
-    auto i = _subTouches[sideA][t].find(gidA);
-    if (i != _subTouches[sideA][t].end()) {
-      touchesPartners.insert(i->second.begin(), i->second.end());
-      _subTouches[sideA][t].erase(i);
-    }
-  }
-
-  for (const auto& gidB : touchesPartners) {
-    if (!notTouches(gidA, sideA, gidB)) touchesTmp.push_back({gidA, gidB});
-  }
-
-  // the pairs are decided now, make sure the partners do not write them again
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsTouches[t]);
-    std::unique_lock<std::mutex> lock2(_mutsNotTouches[t]);
-    for (const auto& gidB : touchesPartners) {
-      auto j = _subNotTouches[sideB][t].find(gidB);
-      if (j != _subNotTouches[sideB][t].end()) j->second.erase(gidA);
-
-      auto k = _subTouches[sideB][t].find(gidB);
-      if (k != _subTouches[sideB][t].end()) k->second.erase(gidA);
-    }
-    _subNotTouches[sideA][t].erase(gidA);
-  }
-
-  for (const auto& p : touchesTmp) {
-    _relStats[tOut].touches++;
-    writeRel(tOut, p.first, sideA, p.second, sideB, _cfg.sepTouches);
-    _relStats[tOut].touches++;
-    writeRel(tOut, p.second, sideB, p.first, sideA, _cfg.sepTouches);
-  }
-
-  // write crosses, aggregate first to avoid locking during I/O
-  std::vector<std::pair<std::string, std::string>> crossesTmp;
-  std::set<std::string> crossesPartners;
-
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsCrosses[t]);
-    auto i = _subCrosses[sideA][t].find(gidA);
-    if (i != _subCrosses[sideA][t].end()) {
-      crossesPartners.insert(i->second.begin(), i->second.end());
-      _subCrosses[sideA][t].erase(i);
-    }
-  }
-
-  for (const auto& gidB : crossesPartners) {
-    if (!notCrosses(gidA, sideA, gidB)) crossesTmp.push_back({gidA, gidB});
-  }
-
-  // the pairs are decided now, make sure the partners do not write them again
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsCrosses[t]);
-    std::unique_lock<std::mutex> lock2(_mutsNotCrosses[t]);
-    for (const auto& gidB : crossesPartners) {
-      auto j = _subNotCrosses[sideB][t].find(gidB);
-      if (j != _subNotCrosses[sideB][t].end()) j->second.erase(gidA);
-
-      auto k = _subCrosses[sideB][t].find(gidB);
-      if (k != _subCrosses[sideB][t].end()) k->second.erase(gidA);
-    }
-    _subNotCrosses[sideA][t].erase(gidA);
-  }
-
-  for (const auto& p : crossesTmp) {
-    _relStats[tOut].crosses++;
-    writeRel(tOut, p.first, sideA, p.second, sideB, _cfg.sepCrosses);
-    _relStats[tOut].crosses++;
-    writeRel(tOut, p.second, sideB, p.first, sideA, _cfg.sepCrosses);
-  }
-
-  // write overlaps caused by incomplete covers
-  {
-    for (const auto& b : subCovered) {
-      auto gidB = b.first;
-      if (b.second == subSize(gidA, sideA)) continue;
-
-      if (coversAll(gidA, gidB, sideB)) continue;
-
-      if (!notOverlaps(gidA, sideA, gidB)) {
-        _relStats[tOut].overlaps++;
-        writeRel(tOut, gidA, sideA, gidB, sideB, _cfg.sepOverlaps);
-        _relStats[tOut].overlaps++;
-        writeRel(tOut, gidB, sideB, gidA, sideA, _cfg.sepOverlaps);
+        it->second.coveredA.insert(a.second.coveredA.begin(),
+                                   a.second.coveredA.end());
+        it->second.coveredB.insert(a.second.coveredB.begin(),
+                                   a.second.coveredB.end());
+      } else {
+        it = subDE9IM.emplace_hint(it, a.first, a.second);
       }
     }
   }
 
-  // write overlaps, aggregate first to avoid locking during I/O
-  std::vector<std::pair<std::string, std::string>> overlapsTmp;
-  std::set<std::string> overlapsPartners;
+  // the subs sizes of a, per dim
+  const auto dimsA = subDims(gidA, sideA);
 
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsOverlaps[t]);
-    auto i = _subOverlaps[sideA][t].find(gidA);
-    if (i != _subOverlaps[sideA][t].end()) {
-      overlapsPartners.insert(i->second.begin(), i->second.end());
-      _subOverlaps[sideA][t].erase(i);
+  for (auto& a : subDE9IM) {
+    // avoid double writing of de9im matrix
+    if (isMulti(a.first, sideB) &&
+        std::make_pair(sideB, a.first) < std::make_pair(sideA, gidA))
+      continue;
+
+    auto& de9im = a.second.m;
+
+    // the subs sizes of a, per dim
+    const auto dimsB = isMulti(a.first, sideB) ? subDims(a.first, sideB)
+                                               : std::array<size_t, 3>{};
+
+    for (uint8_t d = 0; d < 3; d++) {
+      util::geo::DE9IMatrix corrA, corrB;
+
+      // prepare "correction" matrices with correct exterior entries
+      // note: matrix entries with 0 mean false, 1 mean 0, 2 mean 1, 3 mean 2
+      // so d+1 means "matrix entry of d" and "d" means "matrix entry of d-1"
+      corrA.IE(d + 1);
+      corrA.BE(d);
+      corrB.EI(d + 1);
+      corrB.EB(d);
+
+      // merge the correction matrices in
+      if (dimsA[d] > a.second.subsA[d].size())
+        de9im.elementwiseMax({corrA, d, 0});
+      if (dimsB[d] > a.second.subsB[d].size())
+        de9im.elementwiseMax({corrB, 0, d});
     }
-  }
 
-  for (const auto& gidB : overlapsPartners) {
-    // if one of the two geometries covers the other completely, they do not
-    // overlap. notOverlaps may not capture this if gidB was flushed before
-    if (!notOverlaps(gidA, sideA, gidB) && !coversAll(gidA, gidB, sideB) &&
-        !coversAll(gidB, gidA, sideA))
-      overlapsTmp.push_back({gidA, gidB});
-  }
-
-  // the pairs are decided now, make sure the partners do not write them again
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsOverlaps[t]);
-    std::unique_lock<std::mutex> lock2(_mutsNotOverlaps[t]);
-    for (const auto& gidB : overlapsPartners) {
-      auto j = _subNotOverlaps[sideB][t].find(gidB);
-      if (j != _subNotOverlaps[sideB][t].end()) j->second.erase(gidA);
-
-      auto k = _subOverlaps[sideB][t].find(gidB);
-      if (k != _subOverlaps[sideB][t].end()) k->second.erase(gidA);
+    if (a.second.coveredA.size() == dimsA[0] + dimsA[1] + dimsA[2]) {
+      de9im.IE(util::geo::F);
+      de9im.BE(util::geo::F);
     }
-    _subNotOverlaps[sideA][t].erase(gidA);
-  }
+    if (a.second.coveredB.size() > 0 &&
+        a.second.coveredB.size() == dimsB[0] + dimsB[1] + dimsB[2]) {
+      de9im.EI(util::geo::F);
+      de9im.EB(util::geo::F);
+    }
 
-  for (const auto& p : overlapsTmp) {
-    _relStats[tOut].overlaps++;
-    writeRel(tOut, p.first, sideA, p.second, sideB, _cfg.sepOverlaps);
-    _relStats[tOut].overlaps++;
-    writeRel(tOut, p.second, sideB, p.first, sideA, _cfg.sepOverlaps);
+    if (_cfg.de9imFilter.matches(de9im)) {
+      writeRel(tOut, gidA, sideA, a.first, sideB, de9im.getMatrixDim());
+      countRel(tOut, de9im);
+    }
+    if (_cfg.de9imFilter.matches(de9im.transpose())) {
+      writeRel(tOut, a.first, sideB, gidA, sideA,
+               de9im.transpose().getMatrixDim());
+      countRel(tOut, de9im.transpose());
+    }
   }
 }
 
@@ -493,7 +290,7 @@ RelStats Sweeper::sweep(const SweepEventList* eventsA,
   _finishedMultis = {};
   for (size_t side = 0; side < 2; side++) {
     _openMultiIDs[side].clear();
-    _subSizes[side].clear();
+    _subDims[side].clear();
     _multiRightPoint[side].clear();
   }
 
@@ -508,28 +305,10 @@ RelStats Sweeper::sweep(const SweepEventList* eventsA,
   _checks.assign(_cfg.numThreads, {});
   _curX.assign(_cfg.numThreads, {});
   for (size_t side = 0; side < 2; side++) {
-    _subEquals[side].assign(_cfg.numThreads + 1, {});
-    _subCovered[side].assign(_cfg.numThreads + 1, {});
-    _subContains[side].assign(_cfg.numThreads + 1, {});
     _subDistance[side].assign(_cfg.numThreads + 1, {});
     _subDE9IM[side].assign(_cfg.numThreads + 1, {});
-    _subNotOverlaps[side].assign(_cfg.numThreads + 1, {});
-    _subOverlaps[side].assign(_cfg.numThreads + 1, {});
-    _subNotTouches[side].assign(_cfg.numThreads + 1, {});
-    _subNotCrosses[side].assign(_cfg.numThreads + 1, {});
-    _subCrosses[side].assign(_cfg.numThreads + 1, {});
-    _subTouches[side].assign(_cfg.numThreads + 1, {});
   }
 
-  _mutsEquals = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsCovers = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsContains = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsOverlaps = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsNotOverlaps = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsNotTouches = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsTouches = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsNotCrosses = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsCrosses = std::vector<std::mutex>(_cfg.numThreads + 1);
   _mutsDistance = std::vector<std::mutex>(_cfg.numThreads + 1);
   _mutsDE9IM = std::vector<std::mutex>(_cfg.numThreads + 1);
   _atomicCurX = std::vector<std::atomic<int32_t>>(_cfg.numThreads + 1);
@@ -785,13 +564,16 @@ sj::Area Sweeper::areaFromSimpleArea(const SimpleArea* sa) const {
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Area* a, const Area* b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Area* a, const Area* b,
+                                             size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].areaCmps++;
+  _stats[t].areaSizeSum += std::max(a->geom.area(), b->geom.area());
+  _stats[t].anchorSum += std::max(a->geom.size() / 2, b->geom.size() / 2);
   // cheap equivalence check
   if (a == b || a->geom == b->geom) {
     // equivalent!
-    return util::geo::M2FFF1FFF2;
+    return {util::geo::M2FFF1FFF2, 2, 2};
   }
 
   if (_cfg.useBoxIds) {
@@ -800,10 +582,11 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Area* a, const Area* b,
     _stats[t].timeBoxIdIsectAreaArea += TOOK(ts);
 
     // all boxes of a are fully contained in b, a is fully contained in b
-    if (r.first == a->boxIds.front().first) return util::geo::M2FF1FF212;
+    if (r.first == a->boxIds.front().first)
+      return {util::geo::M2FF1FF212, 2, 2};
 
     // no box shared, we cannot have any spatial relation
-    if (r.first + r.second == 0) return util::geo::MFF2FF1212;
+    if (r.first + r.second == 0) return {util::geo::MFF2FF1212, 2, 2};
 
     if (_dontNeedFullDE9IM) {
       // at least one box is fully contained, so we intersect
@@ -817,7 +600,7 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Area* a, const Area* b,
             !util::geo::contains(b->geom.boundingBox(), a->geom.boundingBox()))
           // this is an incomplete matrix by design, specified to return true
           // for only intersects() and overlaps02()
-          return util::geo::M2F2FFF2F2;
+          return {util::geo::M2F2FFF2F2, 2, 2};
       }
     }
   }
@@ -827,13 +610,18 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Area* a, const Area* b,
 
   _stats[t].timeFullGeoCheckAreaArea += TOOK(ts);
   _stats[t].fullGeoChecksAreaArea++;
-  return res;
+  return {res, 2, 2};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Area* b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Line* a, const Area* b,
+                                             size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].areaCmps++;
+  _stats[t].areaSizeSum += b->geom.area();
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += a->geom.length();
+  _stats[t].anchorSum += std::max(a->geom.size() / 2, b->geom.size() / 2);
   if (_cfg.useBoxIds) {
     auto ts = TIME();
     auto r = boxIdIsect(a->boxIds, b->boxIds);
@@ -841,10 +629,11 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Area* b,
 
     // all boxes of a are fully contained in b, we intersect and we are
     // contained
-    if (r.first == a->boxIds.front().first) return util::geo::M1FF0FF212;
+    if (r.first == a->boxIds.front().first)
+      return {util::geo::M1FF0FF212, 1, 2};
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF1FF0212;
+    if (r.first + r.second == 0) return {util::geo::MFF1FF0212, 1, 2};
 
     // at least one box is fully contained, so we intersect
     // but the number of fully and partially contained boxes is smaller
@@ -854,7 +643,7 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Area* b,
         r.first > 0) {
       // this is an incomplete matrix by design, specified to return true
       // for only intersects() and crosses1vs2()
-      return util::geo::M1F1FFFFF2;
+      return {util::geo::M1F1FFF2F2, 1, 2};
     }
   }
 
@@ -863,17 +652,20 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Area* b,
   _stats[t].timeFullGeoCheckAreaLine += TOOK(ts);
   _stats[t].fullGeoChecksAreaLine++;
 
-  return res;
+  return {res, 1, 2};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Line* b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Line* a, const Line* b,
+                                             size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += std::max(a->geom.length(), b->geom.length());
+  _stats[t].anchorSum += std::max(a->geom.size() / 2, b->geom.size() / 2);
   // cheap equivalence check
   if (a == b || a->geom == b->geom) {
     // equivalent!
-    return util::geo::M1FFF0FFF2;
+    return {util::geo::M1FFF0FFF2, 1, 1};
   }
 
   if (_cfg.useBoxIds) {
@@ -882,7 +674,7 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Line* b,
     _stats[t].timeBoxIdIsectLineLine += TOOK(ts);
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF1FF0102;
+    if (r.first + r.second == 0) return {util::geo::MFF1FF0102, 1, 1};
   }
 
   auto ts = TIME();
@@ -890,13 +682,18 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Line* b,
   _stats[t].timeFullGeoCheckLineLine += TOOK(ts);
   _stats[t].fullGeoChecksLineLine++;
 
-  return res;
+  return {res, 1, 1};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
-                                          const Area* b, size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
+                                             const Area* b, size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].areaCmps++;
+  _stats[t].areaSizeSum += b->geom.area();
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += util::geo::dist(a.first, a.second);
+  _stats[t].anchorSum += std::max((size_t)2, b->geom.size() / 2);
   if (_cfg.useBoxIds) {
     auto ts = TIME();
     auto r = boxIdIsect({{1, 0}, {getBoxId(a.first), 0}}, b->boxIds);
@@ -904,24 +701,28 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
 
     // all boxes of a are fully contained in b, we intersect and we are
     // contained
-    if (r.first == 1) return util::geo::M1FF0FF212;
+    if (r.first == 1) return {util::geo::M1FF0FF212, 1, 2};
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF1FF0212;
+    if (r.first + r.second == 0) return {util::geo::MFF1FF0212, 1, 2};
   }
 
   auto ts = TIME();
   auto res = DE9IM(I32XSortedLine(a), b->geom);
   _stats[t].timeFullGeoCheckAreaLine += TOOK(ts);
   _stats[t].fullGeoChecksAreaLine++;
-  return res;
+  return {res, 1, 2};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
-                                          const LineSegment<int32_t>& b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
+                                             const LineSegment<int32_t>& b,
+                                             size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += std::max(util::geo::dist(a.first, a.second),
+                                   util::geo::dist(b.first, b.second));
+  _stats[t].anchorSum += 2;
   auto ts = TIME();
 
   // no need to do a full sweep for two simple lines with all the required
@@ -974,41 +775,50 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
   _stats[t].timeFullGeoCheckLineLine += TOOK(ts);
   _stats[t].fullGeoChecksLineLine++;
 
-  return (ii << 0) | (ib << 2) | (ie << 4) | (bi << 6) | (bb << 8) |
-         (be << 10) | (ei << 12) | (eb << 14);
+  return {
+      util::geo::DE9IMatrix((ii << 0) | (ib << 2) | (ie << 4) | (bi << 6) |
+                            (bb << 8) | (be << 10) | (ei << 12) | (eb << 14)),
+      1, 1};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
-                                          const Line* b, size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
+                                             const Line* b, size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum +=
+      std::max(util::geo::dist(a.first, a.second), b->geom.length());
+  _stats[t].anchorSum += std::max((size_t)2, b->geom.size() / 2);
   if (_cfg.useBoxIds) {
     auto ts = TIME();
     auto r = boxIdIsect({{1, 0}, {getBoxId(a.first), 0}}, b->boxIds);
     _stats[t].timeBoxIdIsectLineLine += TOOK(ts);
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF1FF0102;
+    if (r.first + r.second == 0) return {util::geo::MFF1FF0102, 1, 1};
   }
 
   auto ts = TIME();
   auto res = DE9IM(I32XSortedLine(a), b->geom);
   _stats[t].timeFullGeoCheckLineLine += TOOK(ts);
   _stats[t].fullGeoChecksLineLine++;
-  return res;
+  return {res, 1, 1};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a, const Line* b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const I32Point& a, const Line* b,
+                                             size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += b->geom.length();
+  _stats[t].anchorSum += b->geom.size() / 2;
   if (_cfg.useBoxIds) {
     auto ts = TIME();
     auto r = boxIdIsect({{1, 0}, {getBoxId(a), 0}}, b->boxIds);
     _stats[t].timeBoxIdIsectLinePoint += TOOK(ts);
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF0FFF102;
+    if (r.first + r.second == 0) return {util::geo::MFF0FFF102, 0, 1};
   }
 
   auto ts = TIME();
@@ -1016,13 +826,12 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a, const Line* b,
   _stats[t].timeFullGeoCheckLinePoint += TOOK(ts);
   _stats[t].fullGeoChecksLinePoint++;
 
-  return res;
+  return {res, 0, 1};
 }
 
 // ____________________________________________________________________________
 void Sweeper::writeRel(size_t t, const std::string& a, bool aSide,
-                       const std::string& b, bool bSide,
-                       const std::string& pred) {
+                       const std::string& b, bool bSide, const uint64_t pred) {
   if (!_cfg.writeRelCb) return;
 
   auto ts = TIME();
@@ -1030,16 +839,33 @@ void Sweeper::writeRel(size_t t, const std::string& a, bool aSide,
   // in a non-self join, only write relations from the left to the right side
   if (_numSides == 2 && (aSide || !bSide)) return;
 
-  _cfg.writeRelCb(t, a.c_str(), a.size(), b.c_str(), b.size(), pred.c_str(),
-                  pred.size());
+  _cfg.writeRelCb(t, a.c_str(), a.size(), b.c_str(), b.size(), pred);
 
   _stats[t].timeWrite += TOOK(ts);
 }
 
 // ____________________________________________________________________________
+void Sweeper::countRel(size_t t, const util::geo::DE9IMatrixDim& de9im) {
+  auto& stats = _relStats[t];
+
+  if (_cfg.computeDE9IM) {
+    stats.de9im++;
+    return;
+  }
+
+  stats.intersects += de9im.intersects();
+  stats.equals += de9im.equals();
+  stats.covers += de9im.covers();
+  stats.contains += de9im.contains();
+  stats.overlaps += de9im.overlaps();
+  stats.crosses += de9im.crosses();
+  stats.touches += de9im.touches();
+}
+
+// ____________________________________________________________________________
 void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
                          GeomOrigin aOrig, const std::string& b, size_t bSub,
-                         GeomOrigin bOrig, util::geo::DE9IMatrix de9im,
+                         GeomOrigin bOrig, util::geo::DE9IMatrixDim de9im,
                          bool expandB, bool selfExp) {
   selfExp = selfExp || (sameGeom(a, aOrig.side, b, bOrig.side) && aSub == bSub);
 
@@ -1052,34 +878,45 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
         auto& m = _subDE9IM[bOrig.side][t][b];
         auto i = m.lower_bound(a);
         if (i == m.end() || i->first != a) {
-          m.emplace_hint(i, a, de9im.transpose());
+          i = m.emplace_hint(i, a, SubDE9IM{de9im.transpose(), {}, {}, {}, {}});
         } else if (aSub > 0) {
-          i->second.elementwiseMax(de9im.transpose());
+          i->second.m.elementwiseMax(de9im.transpose());
         } else {
-          i->second.uniteRowGeoms(de9im.transpose());
+          i->second.m.uniteRowGeoms(de9im.transpose());
         }
+
+        // for both sides, track which members we have seen
+        i->second.subsA[de9im.getDimRight()].insert(bSub);
+        i->second.subsB[de9im.getDimLeft()].insert(aSub);
+        if (aSub > 0 && de9im.covers()) i->second.coveredA.insert(bSub);
+        if (aSub > 0 && de9im.covered()) i->second.coveredB.insert(aSub);
       }
       if (aSub > 0) {
         auto& m = _subDE9IM[aOrig.side][t][a];
         auto i = m.lower_bound(b);
         if (i == m.end() || i->first != b) {
-          m.emplace_hint(i, b, de9im);
+          i = m.emplace_hint(i, b, SubDE9IM{de9im, {}, {}, {}, {}});
         } else if (bSub > 0) {
-          i->second.elementwiseMax(de9im);
+          i->second.m.elementwiseMax(de9im);
         } else {
-          i->second.uniteRowGeoms(de9im);
+          i->second.m.uniteRowGeoms(de9im);
         }
+
+        // for both sides, track which members we have seen
+        i->second.subsA[de9im.getDimLeft()].insert(aSub);
+        i->second.subsB[de9im.getDimRight()].insert(bSub);
+        if (bSub > 0 && de9im.covered()) i->second.coveredA.insert(aSub);
+        if (bSub > 0 && de9im.covers()) i->second.coveredB.insert(bSub);
       }
     } else {
       if (_cfg.de9imFilter.matches(de9im)) {
-        _relStats[t].de9im++;
-        writeRel(t, a, aOrig.side, b, bOrig.side,
-                 "\t" + de9im.toString() + "\t");
+        countRel(t, de9im);
+        writeRel(t, a, aOrig.side, b, bOrig.side, de9im.getMatrixDim());
       }
       if (_cfg.de9imFilter.matches(de9im.transpose())) {
-        _relStats[t].de9im++;
+        countRel(t, de9im.transpose());
         writeRel(t, b, bOrig.side, a, aOrig.side,
-                 "\t" + de9im.transpose().toString() + "\t");
+                 de9im.transpose().getMatrixDim());
       }
     }
   }
@@ -1140,9 +977,10 @@ void Sweeper::writeDist(size_t t, const std::string& a, size_t aSub,
         }
       }
     } else {
-      const auto& dStr = util::formatFloat(dist, 4);
-      writeRel(t, a, aOrig.side, b, bOrig.side, "\t" + dStr + "\t");
-      writeRel(t, b, bOrig.side, a, aOrig.side, "\t" + dStr + "\t");
+      uint64_t distBits;
+      std::memcpy(&distBits, &dist, sizeof(distBits));
+      writeRel(t, a, aOrig.side, b, bOrig.side, distBits);
+      writeRel(t, b, bOrig.side, a, aOrig.side, distBits);
     }
   }
 
@@ -1171,46 +1009,6 @@ void Sweeper::writeDist(size_t t, const std::string& a, size_t aSub,
 }
 
 // ____________________________________________________________________________
-void Sweeper::writeIntersect(size_t t, const std::string& a, size_t aSub,
-                             GeomOrigin aOrig, const std::string& b,
-                             size_t bSub, GeomOrigin bOrig, bool expandB,
-                             bool selfExp) {
-  selfExp = selfExp || (sameGeom(a, aOrig.side, b, bOrig.side) && aSub == bSub);
-
-  if (!sameGeom(a, aOrig.side, b, bOrig.side) &&
-      !(selfExp &&
-        (b < a || (sameGeom(a, aOrig.side, b, bOrig.side) && bSub < aSub)))) {
-    _relStats[t].intersects++;
-    _relStats[t].intersects++;
-    writeRel(t, a, aOrig.side, b, bOrig.side, _cfg.sepIsect);
-    writeRel(t, b, bOrig.side, a, aOrig.side, _cfg.sepIsect);
-  }
-
-  if (!hasRefs(aOrig, bOrig)) return;
-
-  // handle references
-
-  const auto* referersA = _events[aOrig.side]->getRefs(aOrig.storeId, a, aSub);
-  const auto* referersB = _events[bOrig.side]->getRefs(bOrig.storeId, b, bSub);
-
-  if (expandB && referersB) {
-    for (const auto& idB : *referersB) {
-      writeIntersect(t, a, aSub, aOrig, idB.first, idB.second, bOrig, true,
-                     selfExp);
-    }
-  }
-
-  // only expand the referers of a after b has been expanded completely,
-  // otherwise pairs would be reached twice
-  if (referersA) {
-    for (const auto& idA : *referersA) {
-      writeIntersect(t, idA.first, idA.second, aOrig, b, bSub, bOrig, false,
-                     selfExp);
-    }
-  }
-}
-
-// ____________________________________________________________________________
 void Sweeper::selfCheck(const JobVal& cur, size_t t) {
   GeomId ref;
   if (cur.getType() == SELF_CHECK_AREA) {
@@ -1228,25 +1026,22 @@ void Sweeper::selfCheck(const JobVal& cur, size_t t) {
 // ____________________________________________________________________________
 void Sweeper::selfCheck(const std::string& a, size_t subId, GeomOrigin origin,
                         GeomType type, size_t t) {
-  if (_cfg.computeDE9IM) {
+  if (_cfg.withinDist >= 0) {
+    writeDist(t, a, subId, origin, a, subId, origin, 0);
+  } else {
     if (type == SELF_CHECK_LINE)
-      writeDE9IM(t, a, subId, origin, a, subId, origin, util::geo::M1FFF0FFF2);
+      writeDE9IM(t, a, subId, origin, a, subId, origin,
+                 {util::geo::M1FFF0FFF2, 1, 1});
     else if (type == SELF_CHECK_AREA)
-      writeDE9IM(t, a, subId, origin, a, subId, origin, util::geo::M2FFF1FFF2);
+      writeDE9IM(t, a, subId, origin, a, subId, origin,
+                 {util::geo::M2FFF1FFF2, 2, 2});
     else if (type == SELF_CHECK_POINT)
-      writeDE9IM(t, a, subId, origin, a, subId, origin, util::geo::M0FFFFFFF2);
+      writeDE9IM(t, a, subId, origin, a, subId, origin,
+                 {util::geo::M0FFFFFFF2, 0, 0});
     else {
       // LOG(WARN)
       // << "Input reference geometries not supported with DE-9IM computation";
     }
-  } else if (_cfg.withinDist >= 0) {
-    writeDist(t, a, subId, origin, a, subId, origin, 0);
-  } else {
-    writeIntersect(t, a, subId, origin, a, subId, origin);
-    writeEquals(t, a, subId, origin, a, subId, origin);
-    writeCovers(t, a, subId, origin, a, subId, origin);
-    writeContains(t, a, subId, origin, a, subId, origin);
-    writeNotCrosses(t, a, subId, origin, a, subId, origin);
   }
 }
 
@@ -1271,6 +1066,7 @@ void Sweeper::doDE9IMCheck(const JobVal cur, const JobVal sv, size_t t) {
     auto p1 = cur.point;
     auto p2 = sv.point;
     _stats[t].totalComps++;
+    _stats[t].anchorSum += 1;
 
     auto de9im = DE9IM(p1, p2);
 
@@ -1282,7 +1078,7 @@ void Sweeper::doDE9IMCheck(const JobVal cur, const JobVal sv, size_t t) {
         return;  // no self-checks in multigeometries
 
       writeDE9IM(t, a->id, a->subId, cur.origin(), b->id, b->subId, sv.origin(),
-                 de9im);
+                 {de9im, 0, 0});
     }
   } else if (isPoint(cur.getType()) && isArea(sv.getType())) {
     auto p = cur.point;
@@ -1734,717 +1530,6 @@ void Sweeper::doDistCheck(const JobVal cur, const JobVal sv, size_t t) {
   }
 }
 
-// ____________________________________________________________________________
-void Sweeper::doCheck(const JobVal cur, const JobVal sv, size_t t) {
-  _checks[t]++;
-  _curX[t] = cur.val;
-
-  // every 10000 checks, update our position
-  if (_checks[t] % 10000 == 0) _atomicCurX[t] = _curX[t];
-
-  if (cur.getType() == SELF_CHECK || cur.getType() == SELF_CHECK_AREA ||
-      cur.getType() == SELF_CHECK_LINE || cur.getType() == SELF_CHECK_POINT) {
-    return selfCheck(cur, t);
-  }
-
-  if (cur.getType() == sv.getType() && cur.getId() == sv.getId() &&
-      cur.storeId == sv.storeId && cur.side == sv.side)
-    return;
-
-  if (isArea(cur.getType()) && isArea(sv.getType())) {
-    std::shared_ptr<Area> a = getArea(cur, t);
-    std::shared_ptr<Area> b = getArea(sv, t);
-
-    if (sameGeom(a->id, cur.side, b->id, sv.side))
-      return;  // no self-checks in multigeometries
-
-    _stats[t].areaCmps++;
-    _stats[t].areaSizeSum += std::max(a->geom.area(), b->geom.area());
-
-    _stats[t].anchorSum += std::max(a->geom.size() / 2, b->geom.size() / 2);
-
-    _stats[t].totalComps++;
-
-    auto res = DE9IMCheck(a.get(), b.get(), t);
-
-    // intersects
-    if (res.intersects()) {
-      writeIntersect(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                     sv.origin());
-    }
-
-    const bool equalArea =
-        res.coveredBy() &&
-        fabs(a->geom.area() - b->geom.area()) < util::geo::EPSILON;
-    const bool bWithinA = res.contains() || equalArea;
-    const bool bCoveredByA = res.covers() || equalArea;
-
-    // contained
-    if (res.within()) {
-      writeContains(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                    cur.origin());
-    }
-    if (bWithinA) {
-      writeContains(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                    sv.origin());
-    }
-
-    // covered
-    if (res.coveredBy()) {
-      writeCovers(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                  cur.origin());
-    }
-    if (bCoveredByA) {
-      writeCovers(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                  sv.origin());
-    }
-
-    // equals
-    if (res.coveredBy() && bCoveredByA) {
-      writeEquals(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                  sv.origin());
-    }
-
-    // touches
-    if (res.touches()) {
-      writeTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                   sv.origin());
-    } else if (res.intersects()) {
-      // if a (or b) is not a multi-geom, and is completey covered, we wont
-      // be finding a touch as we assume non-self-intersecting geoms
-      const bool aCovered = !_events[cur.side]->isRefed(cur.storeId, a->id) &&
-                            a->subId == 0 && res.coveredBy();
-      const bool bCovered = !_events[sv.side]->isRefed(sv.storeId, b->id) &&
-                            b->subId == 0 && bCoveredByA;
-      if (!aCovered && !bCovered) {
-        writeNotTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                        sv.origin());
-      }
-    }
-
-    // overlaps
-    if (res.overlaps02()) {
-      writeOverlaps(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                    sv.origin());
-    }
-  } else if (cur.getType() == LINE && isArea(sv.getType())) {
-    std::shared_ptr<Area> b = getArea(sv, t);
-
-    auto ts = TIME();
-    auto a = _geomCache->getLine(cur.getId(), cur.storeId);
-    _stats[t].timeGeoCacheRetrievalLine += TOOK(ts);
-
-    if (sameGeom(a->id, cur.side, b->id, sv.side))
-      return;  // no self-checks in multigeometries
-
-    _stats[t].areaCmps++;
-    _stats[t].areaSizeSum += b->geom.area();
-
-    _stats[t].lineCmps++;
-    _stats[t].lineLenSum += a->geom.length();
-
-    _stats[t].anchorSum += std::max(a->geom.size() / 2, b->geom.size() / 2);
-
-    _stats[t].totalComps++;
-
-    auto res = DE9IMCheck(a.get(), b.get(), t);
-
-    // intersects
-    if (res.intersects()) {
-      writeIntersect(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                     cur.origin());
-    }
-
-    // contains
-    if (res.within()) {
-      writeContains(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                    cur.origin());
-    }
-
-    // covers
-    if (res.coveredBy()) {
-      writeCovers(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                  cur.origin());
-    }
-
-    // touches
-    if (res.touches()) {
-      writeTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                   sv.origin());
-    } else if (res.intersects()) {
-      // if a is not a multi-geom, and is completey covered, we wont
-      // be finding a touch as we assume non-self-intersecting geoms
-      if (_events[cur.side]->isRefed(cur.storeId, a->id) ||
-          !(a->subId == 0 && res.coveredBy())) {
-        writeNotTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                        sv.origin());
-      }
-    }
-
-    // crosses
-    if (res.crosses1vs2()) {
-      writeCrossesOneWay(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                         sv.origin());
-    }
-  } else if (isSimpleLine(cur.getType()) && isArea(sv.getType())) {
-    std::shared_ptr<Area> b = getArea(sv, t);
-
-    auto ts = TIME();
-    auto a = getSimpleLine(cur, t);
-    _stats[t].timeGeoCacheRetrievalSimpleLine += TOOK(ts);
-
-    if (sameGeom(a->id, cur.side, b->id, sv.side))
-      return;  // no self-checks in multigeometries
-
-    _stats[t].areaCmps++;
-    _stats[t].areaSizeSum += b->geom.area();
-
-    _stats[t].lineCmps++;
-    _stats[t].lineLenSum += util::geo::dist(cur.point, cur.point2);
-
-    _stats[t].anchorSum += std::max((size_t)2, b->geom.size() / 2);
-
-    _stats[t].totalComps++;
-
-    auto res = DE9IMCheck({cur.point, cur.point2}, b.get(), t);
-
-    // intersects
-    if (res.intersects()) {
-      writeIntersect(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-    }
-
-    // contains
-    if (res.within()) {
-      writeContains(t, b->id, b->subId, sv.origin(), a->id, 0, cur.origin());
-    }
-
-    // covers
-    if (res.coveredBy()) {
-      writeCovers(t, b->id, b->subId, sv.origin(), a->id, 0, cur.origin());
-    }
-
-    // touches
-    if (res.touches()) {
-      writeTouches(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-    } else if (res.intersects()) {
-      if (_events[cur.side]->isRefed(cur.storeId, a->id) ||
-          !(res.coveredBy())) {
-        writeNotTouches(t, a->id, 0, cur.origin(), b->id, b->subId,
-                        sv.origin());
-      }
-    }
-
-    // crosses
-    if (res.crosses1vs2()) {
-      writeCrossesOneWay(t, a->id, 0, cur.origin(), b->id, b->subId,
-                         sv.origin());
-    }
-  } else if (isArea(cur.getType()) && sv.getType() == LINE) {
-    std::shared_ptr<Area> a = getArea(cur, t);
-
-    auto ts = TIME();
-    auto b = _geomCache->getLine(sv.getId(), sv.storeId);
-    _stats[t].timeGeoCacheRetrievalLine += TOOK(ts);
-
-    if (sameGeom(a->id, cur.side, b->id, sv.side))
-      return;  // no self-checks in multigeometries
-
-    _stats[t].areaCmps++;
-    _stats[t].areaSizeSum += a->geom.area();
-
-    _stats[t].lineCmps++;
-    _stats[t].lineLenSum += b->geom.length();
-
-    _stats[t].anchorSum += std::max(a->geom.size() / 2, b->geom.size() / 2);
-
-    _stats[t].totalComps++;
-
-    auto res = DE9IMCheck(b.get(), a.get(), t);
-
-    // intersects
-    if (res.intersects()) {
-      writeIntersect(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                     sv.origin());
-    }
-
-    // contains
-    if (res.within()) {
-      writeContains(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                    sv.origin());
-    }
-
-    // covers
-    if (res.coveredBy()) {
-      writeCovers(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                  sv.origin());
-    }
-
-    // touches
-    if (res.touches()) {
-      writeTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                   sv.origin());
-    } else if (res.intersects()) {
-      // if b is not a multi-geom, and is completey covered, we wont
-      // be finding a touch as we assume non-self-intersecting geoms
-      if (_events[cur.side]->isRefed(cur.storeId, a->id) ||
-          !(b->subId == 0 && res.coveredBy())) {
-        writeNotTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                        sv.origin());
-      }
-    }
-
-    // crosses
-    if (res.crosses1vs2()) {
-      writeCrossesOneWay(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                         cur.origin());
-    }
-  } else if (isArea(cur.getType()) && isSimpleLine(sv.getType())) {
-    std::shared_ptr<Area> a = getArea(cur, t);
-
-    auto ts = TIME();
-    auto b = getSimpleLine(sv, t);
-    _stats[t].timeGeoCacheRetrievalSimpleLine += TOOK(ts);
-
-    _stats[t].areaCmps++;
-    _stats[t].areaSizeSum += a->geom.area();
-
-    _stats[t].lineCmps++;
-    _stats[t].lineLenSum += util::geo::dist(sv.point, sv.point2);
-
-    _stats[t].anchorSum += std::max(a->geom.size() / 2, (size_t)2);
-
-    _stats[t].totalComps++;
-
-    auto res = DE9IMCheck({sv.point, sv.point2}, a.get(), t);
-
-    // intersects
-    if (res.intersects()) {
-      writeIntersect(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // contains
-    if (res.within()) {
-      writeContains(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // covers
-    if (res.coveredBy()) {
-      writeCovers(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // touches
-    if (res.touches()) {
-      writeTouches(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    } else if (res.intersects()) {
-      if (_events[cur.side]->isRefed(cur.storeId, a->id) || !res.coveredBy()) {
-        writeNotTouches(t, a->id, a->subId, cur.origin(), b->id, 0,
-                        sv.origin());
-      }
-    }
-
-    // crosses
-    if (res.crosses1vs2()) {
-      writeCrossesOneWay(t, b->id, 0, sv.origin(), a->id, a->subId,
-                         cur.origin());
-    }
-  } else if (cur.getType() == LINE && sv.getType() == LINE) {
-    auto ts = TIME();
-    auto a = _geomCache->getLine(cur.getId(), cur.storeId);
-    auto b = _geomCache->getLine(sv.getId(), sv.storeId);
-    _stats[t].timeGeoCacheRetrievalLine += TOOK(ts);
-
-    if (sameGeom(a->id, cur.side, b->id, sv.side))
-      return;  // no self-checks in multigeometries
-
-    _stats[t].lineCmps++;
-    _stats[t].lineLenSum += std::max(a->geom.length(), b->geom.length());
-
-    _stats[t].anchorSum += std::max(a->geom.size() / 2, b->geom.size() / 2);
-
-    _stats[t].totalComps++;
-
-    auto res = DE9IMCheck(a.get(), b.get(), t);
-
-    // intersects
-    if (res.intersects()) {
-      writeIntersect(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                     sv.origin());
-    }
-
-    // covers
-    if (res.coveredBy()) {
-      writeNotCrosses(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                      sv.origin());
-      if (a->subId == 0)
-        writeNotOverlaps(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                         sv.origin());
-
-      writeCovers(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                  cur.origin());
-    }
-    if (res.covers()) {
-      writeNotCrosses(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                      cur.origin());
-      if (b->subId == 0)
-        writeNotOverlaps(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                         cur.origin());
-
-      writeCovers(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                  sv.origin());
-    }
-
-    if (res.coveredBy() && res.covers()) {
-      // both lines were equivalent
-      writeEquals(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                  sv.origin());
-    }
-
-    // contains
-    if (res.within()) {
-      writeContains(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                    cur.origin());
-    }
-    if (res.contains()) {
-      writeContains(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                    sv.origin());
-    }
-
-    // touches
-    if (res.touches()) {
-      writeTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                   sv.origin());
-    } else if (res.intersects()) {
-      writeNotTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                      sv.origin());
-    }
-
-    // crosses
-    if (res.crosses1vs1()) {
-      writeNotOverlaps(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                       sv.origin());
-      writeCrosses(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                   sv.origin());
-    }
-
-    // overlaps
-    if (res.overlaps1()) {
-      if (!res.coveredBy())
-        writeNotCrosses(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                        sv.origin());
-      writeOverlaps(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                    sv.origin());
-    }
-  } else if (cur.getType() == LINE && isSimpleLine(sv.getType())) {
-    auto ts = TIME();
-    auto a = _geomCache->getLine(cur.getId(), cur.storeId);
-    auto b = getSimpleLine(sv, t);
-    _stats[t].timeGeoCacheRetrievalSimpleLine += TOOK(ts);
-
-    _stats[t].lineCmps++;
-    _stats[t].lineLenSum +=
-        std::max(a->geom.length(), util::geo::dist(sv.point, sv.point2));
-
-    _stats[t].anchorSum += std::max(a->geom.size() / 2, (size_t)2);
-
-    _stats[t].totalComps++;
-
-    auto res = DE9IMCheck({sv.point, sv.point2}, a.get(), t).transpose();
-
-    // intersects
-    if (res.intersects()) {
-      writeIntersect(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // covers
-    if (res.coveredBy()) {
-      writeCovers(t, b->id, 0, sv.origin(), a->id, a->subId, cur.origin());
-      writeNotCrosses(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    }
-    if (res.covers()) {
-      writeNotCrosses(t, b->id, 0, sv.origin(), a->id, a->subId, cur.origin());
-      writeCovers(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-      writeNotOverlaps(t, b->id, 0, sv.origin(), a->id, a->subId, cur.origin());
-    }
-
-    if (res.coveredBy() && res.covers()) {
-      // both lines were equivalent
-      writeEquals(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // contains
-    if (res.within()) {
-      writeContains(t, b->id, 0, sv.origin(), a->id, a->subId, cur.origin());
-    }
-    if (res.contains()) {
-      writeContains(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // touches
-    if (res.touches()) {
-      writeTouches(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    } else if (res.intersects()) {
-      writeNotTouches(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // crosses
-    if (res.crosses1vs1()) {
-      writeNotOverlaps(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-      writeCrosses(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // overlaps
-    if (res.overlaps1()) {
-      if (!res.coveredBy())
-        writeNotCrosses(t, a->id, a->subId, cur.origin(), b->id, 0,
-                        sv.origin());
-      writeOverlaps(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-    }
-  } else if (isSimpleLine(cur.getType()) && sv.getType() == LINE) {
-    auto ts = TIME();
-    auto a = getSimpleLine(cur, t);
-    _stats[t].timeGeoCacheRetrievalSimpleLine += TOOK(ts);
-    ts = TIME();
-    auto b = _geomCache->getLine(sv.getId(), sv.storeId);
-    _stats[t].timeGeoCacheRetrievalLine += TOOK(ts);
-
-    _stats[t].lineCmps++;
-    _stats[t].lineLenSum +=
-        std::max(b->geom.length(), util::geo::dist(cur.point, cur.point2));
-
-    _stats[t].anchorSum += std::max(b->geom.size() / 2, (size_t)2);
-
-    _stats[t].totalComps++;
-
-    auto res = DE9IMCheck({cur.point, cur.point2}, b.get(), t);
-
-    // intersects
-    if (res.intersects()) {
-      writeIntersect(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-    }
-
-    // covers
-    if (res.coveredBy()) {
-      writeNotCrosses(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-      writeCovers(t, b->id, b->subId, sv.origin(), a->id, 0, cur.origin());
-
-      writeNotOverlaps(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-    }
-    if (res.covers()) {
-      writeCovers(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-      writeNotCrosses(t, b->id, b->subId, sv.origin(), a->id, 0, cur.origin());
-    }
-
-    if (res.coveredBy() && res.covers()) {
-      writeEquals(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-    }
-
-    // contains
-    if (res.within()) {
-      writeContains(t, b->id, b->subId, sv.origin(), a->id, 0, cur.origin());
-    }
-    if (res.contains()) {
-      writeContains(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-    }
-
-    // touches
-    if (res.touches()) {
-      writeTouches(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-    } else if (res.intersects()) {
-      writeNotTouches(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-    }
-
-    // crosses
-    if (res.crosses1vs1()) {
-      writeNotOverlaps(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-      writeCrosses(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-    }
-
-    // overlaps
-    if (res.overlaps1()) {
-      if (!res.coveredBy())
-        writeNotCrosses(t, a->id, 0, cur.origin(), b->id, b->subId,
-                        sv.origin());
-      writeOverlaps(t, a->id, 0, cur.origin(), b->id, b->subId, sv.origin());
-    }
-  } else if (isSimpleLine(cur.getType()) && isSimpleLine(sv.getType())) {
-    auto ts = TIME();
-    auto a = getSimpleLine(cur, t);
-    auto b = getSimpleLine(sv, t);
-    _stats[t].timeGeoCacheRetrievalSimpleLine += TOOK(ts);
-
-    _stats[t].lineCmps++;
-    _stats[t].lineLenSum += std::max(util::geo::dist(cur.point, cur.point2),
-                                     util::geo::dist(sv.point, sv.point2));
-
-    _stats[t].anchorSum += 2;
-
-    _stats[t].totalComps++;
-
-    auto res = DE9IMCheck({cur.point, cur.point2}, {sv.point, sv.point2}, t);
-
-    if (res.intersects()) {
-      writeIntersect(t, a->id, 0, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // covers
-    if (res.coveredBy()) {
-      writeCovers(t, b->id, 0, sv.origin(), a->id, 0, cur.origin());
-    }
-    if (res.covers()) {
-      writeCovers(t, a->id, 0, cur.origin(), b->id, 0, sv.origin());
-    }
-    if (res.coveredBy() && res.covers()) {
-      writeEquals(t, a->id, 0, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // contains
-    if (res.within()) {
-      writeContains(t, b->id, 0, sv.origin(), a->id, 0, cur.origin());
-    }
-    if (res.contains()) {
-      writeContains(t, a->id, 0, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // touches
-    if (res.touches()) {
-      writeTouches(t, a->id, 0, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // crosses
-    if (res.crosses1vs1()) {
-      writeCrosses(t, a->id, 0, cur.origin(), b->id, 0, sv.origin());
-    }
-
-    // overlaps
-    if (res.overlaps1()) {
-      writeOverlaps(t, a->id, 0, cur.origin(), b->id, 0, sv.origin());
-    }
-  } else if (isPoint(cur.getType()) && isPoint(sv.getType())) {
-    // point/point: trivial intersect & cover & contains
-
-    auto a = getPoint(cur, t);
-    auto b = getPoint(sv, t);
-
-    _stats[t].anchorSum += 1;
-
-    // no self-checks in multigeometries
-    if (sameGeom(a->id, cur.side, b->id, sv.side)) return;
-
-    _stats[t].totalComps++;
-
-    writeIntersect(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                   sv.origin());
-    writeEquals(t, a->id, a->subId, cur.origin(), b->id, b->subId, sv.origin());
-
-    writeCovers(t, b->id, b->subId, sv.origin(), a->id, a->subId, cur.origin());
-    writeContains(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                  cur.origin());
-
-    writeCovers(t, a->id, a->subId, cur.origin(), b->id, b->subId, sv.origin());
-    writeContains(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                  sv.origin());
-  } else if (isPoint(cur.getType()) && isSimpleLine(sv.getType())) {
-    auto p = cur.point;
-
-    _stats[t].lineCmps++;
-    _stats[t].lineLenSum += util::geo::dist(sv.point, sv.point2);
-
-    _stats[t].anchorSum += 2;
-
-    if (util::geo::contains(p, LineSegment<int32_t>(sv.point, sv.point2))) {
-      auto a = getPoint(cur, t);
-      auto ts = TIME();
-      auto b = getSimpleLine(sv, t);
-      _stats[t].timeGeoCacheRetrievalSimpleLine += TOOK(ts);
-      writeIntersect(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-
-      writeCovers(t, b->id, 0, sv.origin(), a->id, a->subId, cur.origin());
-
-      if (p != sv.point && p != sv.point2) {
-        writeContains(t, b->id, 0, sv.origin(), a->id, a->subId, cur.origin());
-
-        writeNotTouches(t, a->id, a->subId, cur.origin(), b->id, 0,
-                        sv.origin());
-      } else {
-        writeTouches(t, a->id, a->subId, cur.origin(), b->id, 0, sv.origin());
-      }
-    }
-  } else if (isPoint(cur.getType()) && sv.getType() == LINE) {
-    auto ts = TIME();
-    auto a = cur.point;
-    auto b = _geomCache->getLine(sv.getId(), sv.storeId);
-    _stats[t].timeGeoCacheRetrievalLine += TOOK(ts);
-
-    _stats[t].lineCmps++;
-    _stats[t].lineLenSum += b->geom.length();
-
-    _stats[t].anchorSum += b->geom.size() / 2;
-
-    _stats[t].totalComps++;
-
-    auto res = DE9IMCheck(a, b.get(), t);
-
-    if (res.intersects()) {
-      auto a = getPoint(cur, t);
-
-      if (sameGeom(a->id, cur.side, b->id, sv.side))
-        return;  // no self-checks in multigeometries
-
-      writeIntersect(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                     sv.origin());
-
-      writeCovers(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                  cur.origin());
-
-      if (res.within()) {
-        writeContains(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                      cur.origin());
-        writeNotTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                        sv.origin());
-      } else {
-        writeTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                     sv.origin());
-      }
-
-      if (b->geom.length() == 0) {
-        // zero length line, point also covers line
-
-        writeCovers(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                    sv.origin());
-      }
-    }
-  } else if (isPoint(cur.getType()) && isArea(sv.getType())) {
-    std::shared_ptr<Area> b = getArea(sv, t);
-    auto a = cur.point;
-
-    _stats[t].totalComps++;
-
-    auto res = DE9IMCheck(a, b.get(), t);
-
-    if (res.coveredBy()) {
-      auto a = getPoint(cur, t);
-
-      writeCovers(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                  cur.origin());
-      writeIntersect(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                     sv.origin());
-
-      if (res.within()) {
-        writeContains(t, b->id, b->subId, sv.origin(), a->id, a->subId,
-                      cur.origin());
-
-        if (_events[cur.side]->isRefed(cur.storeId, a->id) || a->subId != 0) {
-          writeNotTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                          sv.origin());
-        }
-      } else {
-        writeTouches(t, a->id, a->subId, cur.origin(), b->id, b->subId,
-                     sv.origin());
-      }
-    }
-  }
-}
-
 // _____________________________________________________________________________
 void Sweeper::processQueue(size_t t) {
   JobBatch batch;
@@ -2467,12 +1552,10 @@ void Sweeper::processQueue(size_t t) {
         const auto& job = batch[i];
 
         if (job.multiOut.empty()) {
-          if (_cfg.computeDE9IM) {
-            doDE9IMCheck(job.boxVal, job.sweepVal, t);
-          } else if (_cfg.withinDist >= 0) {
+          if (_cfg.withinDist >= 0) {
             doDistCheck(job.boxVal, job.sweepVal, t);
           } else {
-            doCheck(job.boxVal, job.sweepVal, t);
+            doDE9IMCheck(job.boxVal, job.sweepVal, t);
           }
         } else {
           multiOut(t, job.multiOut, job.boxVal.origin());
@@ -2532,451 +1615,6 @@ void Sweeper::fillBatch(
 
     batch->push_back({a, b, ""});
   }
-}
-
-// _____________________________________________________________________________
-void Sweeper::writeOverlaps(size_t t, const std::string& a, size_t aSub,
-                            GeomOrigin aOrig, const std::string& b, size_t bSub,
-                            GeomOrigin bOrig, bool expandB) {
-  if (!sameGeom(a, aOrig.side, b, bOrig.side)) {
-    if (aSub == 0 && bSub == 0) {
-      _relStats[t].overlaps++;
-      writeRel(t, a, aOrig.side, b, bOrig.side, _cfg.sepOverlaps);
-      _relStats[t].overlaps++;
-      writeRel(t, b, bOrig.side, a, aOrig.side, _cfg.sepOverlaps);
-    } else {
-      std::unique_lock<std::mutex> lock(_mutsOverlaps[t]);
-
-      if (bSub != 0) _subOverlaps[bOrig.side][t][b].insert(a);
-      if (aSub != 0) _subOverlaps[aOrig.side][t][a].insert(b);
-    }
-  }
-
-  if (!hasRefs(aOrig, bOrig)) return;
-
-  // handle references
-
-  const auto* referersA = _events[aOrig.side]->getRefs(aOrig.storeId, a, aSub);
-  const auto* referersB = _events[bOrig.side]->getRefs(bOrig.storeId, b, bSub);
-
-  if (expandB && referersB) {
-    for (const auto& idB : *referersB) {
-      writeOverlaps(t, a, aSub, aOrig, idB.first, idB.second, bOrig, true);
-    }
-  }
-
-  // only expand the referers of a after b has been expanded completely,
-  // otherwise pairs would be reached twice
-  //
-  // for a self pair, there is also no need to check the same direction again
-  if (!sameGeom(a, aOrig.side, b, bOrig.side) || aSub != bSub) {
-    if (referersA) {
-      for (const auto& idA : *referersA) {
-        writeOverlaps(t, idA.first, idA.second, aOrig, b, bSub, bOrig, false);
-      }
-    }
-  }
-}
-
-// _____________________________________________________________________________
-void Sweeper::writeNotOverlaps(size_t t, const std::string& a, size_t aSub,
-                               GeomOrigin aOrig, const std::string& b,
-                               size_t bSub, GeomOrigin bOrig, bool expandB,
-                               bool expandRefs) {
-  if (!sameGeom(a, aOrig.side, b, bOrig.side) && (aSub != 0 || bSub != 0)) {
-    std::unique_lock<std::mutex> lock(_mutsNotOverlaps[t]);
-
-    if (bSub != 0) _subNotOverlaps[bOrig.side][t][b].insert(a);
-    if (aSub != 0) _subNotOverlaps[aOrig.side][t][a].insert(b);
-  }
-
-  if (!expandRefs || !hasRefs(aOrig, bOrig)) return;
-
-  // handle references
-
-  const auto* referersA = _events[aOrig.side]->getRefs(aOrig.storeId, a, aSub);
-  const auto* referersB = _events[bOrig.side]->getRefs(bOrig.storeId, b, bSub);
-
-  if (expandB && referersB) {
-    for (const auto& idB : *referersB) {
-      writeNotOverlaps(t, a, aSub, aOrig, idB.first, idB.second, bOrig, true);
-    }
-  }
-
-  if (referersA) {
-    for (const auto& idA : *referersA) {
-      writeNotOverlaps(t, idA.first, idA.second, aOrig, b, bSub, bOrig, false);
-    }
-  }
-}
-
-// _____________________________________________________________________________
-void Sweeper::writeCrosses(size_t t, const std::string& a, size_t aSub,
-                           GeomOrigin aOrig, const std::string& b, size_t bSub,
-                           GeomOrigin bOrig, bool expandB) {
-  if (sameGeom(a, aOrig.side, b, bOrig.side)) return;
-
-  if (aSub == 0 && bSub == 0) {
-    _relStats[t].crosses++;
-    writeRel(t, a, aOrig.side, b, bOrig.side, _cfg.sepCrosses);
-    _relStats[t].crosses++;
-    writeRel(t, b, bOrig.side, a, aOrig.side, _cfg.sepCrosses);
-  } else {
-    std::unique_lock<std::mutex> lock(_mutsCrosses[t]);
-
-    if (bSub != 0) _subCrosses[bOrig.side][t][b].insert(a);
-    if (aSub != 0) _subCrosses[aOrig.side][t][a].insert(b);
-  }
-
-  if (!hasRefs(aOrig, bOrig)) return;
-
-  // handle references
-
-  const auto* referersA = _events[aOrig.side]->getRefs(aOrig.storeId, a, aSub);
-  const auto* referersB = _events[bOrig.side]->getRefs(bOrig.storeId, b, bSub);
-
-  if (expandB && referersB) {
-    for (const auto& idB : *referersB) {
-      writeCrosses(t, a, aSub, aOrig, idB.first, idB.second, bOrig, true);
-    }
-  }
-
-  // only expand the referers of a after b has been expanded completely,
-  // otherwise pairs would be reached twice
-  //
-  // for a self pair, there is also no need to check the same direction again
-  if (!sameGeom(a, aOrig.side, b, bOrig.side) || aSub != bSub) {
-    if (referersA) {
-      for (const auto& idA : *referersA) {
-        writeCrosses(t, idA.first, idA.second, aOrig, b, bSub, bOrig, false);
-      }
-    }
-  }
-}
-
-// _____________________________________________________________________________
-void Sweeper::writeNotCrosses(size_t t, const std::string& a, size_t aSub,
-                              GeomOrigin aOrig, const std::string& b,
-                              size_t bSub, GeomOrigin bOrig, bool expandB) {
-  if (!sameGeom(a, aOrig.side, b, bOrig.side) && (aSub != 0 || bSub != 0)) {
-    std::unique_lock<std::mutex> lock(_mutsNotCrosses[t]);
-
-    if (bSub != 0) _subNotCrosses[bOrig.side][t][b].insert(a);
-    if (aSub != 0) _subNotCrosses[aOrig.side][t][a].insert(b);
-  }
-
-  if (!hasRefs(aOrig, bOrig)) return;
-
-  // handle references
-
-  const auto* referersA = _events[aOrig.side]->getRefs(aOrig.storeId, a, aSub);
-  const auto* referersB = _events[bOrig.side]->getRefs(bOrig.storeId, b, bSub);
-
-  if (expandB && referersB) {
-    for (const auto& idB : *referersB) {
-      writeNotCrosses(t, a, aSub, aOrig, idB.first, idB.second, bOrig, true);
-    }
-  }
-
-  // only expand the referers of a after b has been expanded completely,
-  // otherwise pairs would be reached twice
-  //
-  // for a self pair, there is also no need to check the same direction again
-  if (!sameGeom(a, aOrig.side, b, bOrig.side) || aSub != bSub) {
-    if (referersA) {
-      for (const auto& idA : *referersA) {
-        writeNotCrosses(t, idA.first, idA.second, aOrig, b, bSub, bOrig, false);
-      }
-    }
-  }
-}
-
-// _____________________________________________________________________________
-void Sweeper::writeCrossesOneWay(size_t t, const std::string& a, size_t aSub,
-                                 GeomOrigin aOrig, const std::string& b,
-                                 size_t bSub, GeomOrigin bOrig, bool expandB) {
-  if (!sameGeom(a, aOrig.side, b, bOrig.side)) {
-    _relStats[t].crosses++;
-    writeRel(t, a, aOrig.side, b, bOrig.side, _cfg.sepCrosses);
-  }
-
-  if (!hasRefs(aOrig, bOrig)) return;
-
-  // handle references
-
-  const auto* referersA = _events[aOrig.side]->getRefs(aOrig.storeId, a, aSub);
-  const auto* referersB = _events[bOrig.side]->getRefs(bOrig.storeId, b, bSub);
-
-  if (expandB && referersB) {
-    for (const auto& idB : *referersB) {
-      writeCrossesOneWay(t, a, aSub, aOrig, idB.first, idB.second, bOrig, true);
-    }
-  }
-
-  // only expand the referers of a after b has been expanded completely,
-  // otherwise pairs would be reached twice
-  if (referersA) {
-    for (const auto& idA : *referersA) {
-      writeCrossesOneWay(t, idA.first, idA.second, aOrig, b, bSub, bOrig,
-                         false);
-    }
-  }
-}
-
-// _____________________________________________________________________________
-void Sweeper::writeTouches(size_t t, const std::string& a, size_t aSub,
-                           GeomOrigin aOrig, const std::string& b, size_t bSub,
-                           GeomOrigin bOrig, bool expandB) {
-  if (sameGeom(a, aOrig.side, b, bOrig.side)) return;
-
-  if (aSub == 0 && bSub == 0) {
-    _relStats[t].touches++;
-    writeRel(t, a, aOrig.side, b, bOrig.side, _cfg.sepTouches);
-    _relStats[t].touches++;
-    writeRel(t, b, bOrig.side, a, aOrig.side, _cfg.sepTouches);
-  } else {
-    std::unique_lock<std::mutex> lock(_mutsTouches[t]);
-
-    if (bSub != 0) _subTouches[bOrig.side][t][b].insert(a);
-    if (aSub != 0) _subTouches[aOrig.side][t][a].insert(b);
-  }
-
-  if (!hasRefs(aOrig, bOrig)) return;
-
-  // handle references
-
-  const auto* referersA = _events[aOrig.side]->getRefs(aOrig.storeId, a, aSub);
-  const auto* referersB = _events[bOrig.side]->getRefs(bOrig.storeId, b, bSub);
-
-  if (expandB && referersB) {
-    for (const auto& idB : *referersB) {
-      writeTouches(t, a, aSub, aOrig, idB.first, idB.second, bOrig, true);
-    }
-  }
-
-  // only expand the referers of a after b has been expanded completely,
-  // otherwise pairs would be reached twice
-  //
-  // for a self pair, there is also no need to check the same direction again
-  if (!sameGeom(a, aOrig.side, b, bOrig.side) || aSub != bSub) {
-    if (referersA) {
-      for (const auto& idA : *referersA) {
-        writeTouches(t, idA.first, idA.second, aOrig, b, bSub, bOrig, false);
-      }
-    }
-  }
-}
-
-// _____________________________________________________________________________
-void Sweeper::writeNotTouches(size_t t, const std::string& a, size_t aSub,
-                              GeomOrigin aOrig, const std::string& b,
-                              size_t bSub, GeomOrigin bOrig, bool expandB) {
-  if (!sameGeom(a, aOrig.side, b, bOrig.side) && (aSub != 0 || bSub != 0)) {
-    std::unique_lock<std::mutex> lock(_mutsNotTouches[t]);
-
-    if (bSub != 0) _subNotTouches[bOrig.side][t][b].insert(a);
-    if (aSub != 0) _subNotTouches[aOrig.side][t][a].insert(b);
-  }
-
-  if (!hasRefs(aOrig, bOrig)) return;
-
-  // handle references
-
-  const auto* referersA = _events[aOrig.side]->getRefs(aOrig.storeId, a, aSub);
-  const auto* referersB = _events[bOrig.side]->getRefs(bOrig.storeId, b, bSub);
-
-  if (expandB && referersB) {
-    for (const auto& idB : *referersB) {
-      writeNotTouches(t, a, aSub, aOrig, idB.first, idB.second, bOrig, true);
-    }
-  }
-
-  // only expand the referers of a after b has been expanded completely,
-  // otherwise pairs would be reached twice
-  //
-  // for a self pair, there is also no need to check the same direction again
-  if (!sameGeom(a, aOrig.side, b, bOrig.side) || aSub != bSub) {
-    if (referersA) {
-      for (const auto& idA : *referersA) {
-        writeNotTouches(t, idA.first, idA.second, aOrig, b, bSub, bOrig, false);
-      }
-    }
-  }
-}
-
-// _____________________________________________________________________________
-void Sweeper::writeEquals(size_t t, const std::string& a, size_t aSub,
-                          GeomOrigin aOrig, const std::string& b, size_t bSub,
-                          GeomOrigin bOrig, bool expandB, bool selfExp) {
-  selfExp = selfExp || (sameGeom(a, aOrig.side, b, bOrig.side) && aSub == bSub);
-
-  if (!sameGeom(a, aOrig.side, b, bOrig.side) &&
-      !(selfExp &&
-        (b < a || (sameGeom(a, aOrig.side, b, bOrig.side) && bSub < aSub)))) {
-    if (aSub == 0 && bSub == 0) {
-      writeRel(t, a, aOrig.side, b, bOrig.side, _cfg.sepEquals);
-      _relStats[t].equals++;
-      writeRel(t, b, bOrig.side, a, aOrig.side, _cfg.sepEquals);
-      _relStats[t].equals++;
-    } else if (aSub == 0 || bSub == 0) {
-      writeNotOverlaps(t, a, aSub, aOrig, b, bSub, bOrig);
-    } else if (subSize(a, aOrig.side) != subSize(b, bOrig.side)) {
-    } else {
-      std::unique_lock<std::mutex> lock(_mutsEquals[t]);
-
-      _subEquals[bOrig.side][t][b][a].insert(aSub);
-      _subEquals[aOrig.side][t][a][b].insert(bSub);
-    }
-  }
-
-  if (!hasRefs(aOrig, bOrig)) return;
-
-  // handle references
-
-  const auto* referersA = _events[aOrig.side]->getRefs(aOrig.storeId, a, aSub);
-  const auto* referersB = _events[bOrig.side]->getRefs(bOrig.storeId, b, bSub);
-
-  if (expandB && referersB) {
-    for (const auto& idB : *referersB) {
-      writeEquals(t, a, aSub, aOrig, idB.first, idB.second, bOrig, true,
-                  selfExp);
-    }
-  }
-
-  // only expand the referers of a after b has been expanded completely,
-  // otherwise pairs would be reached twice
-  if (referersA) {
-    for (const auto& idA : *referersA) {
-      writeEquals(t, idA.first, idA.second, aOrig, b, bSub, bOrig, false,
-                  selfExp);
-    }
-  }
-}
-
-// _____________________________________________________________________________
-void Sweeper::writeCovers(size_t t, const std::string& a, size_t aSub,
-                          GeomOrigin aOrig, const std::string& b, size_t bSub,
-                          GeomOrigin bOrig, bool expandB) {
-  if (!sameGeom(a, aOrig.side, b, bOrig.side)) {
-    if (bSub > 0) {
-      std::unique_lock<std::mutex> lock(_mutsCovers[t]);
-      _subCovered[bOrig.side][t][b][a].insert(bSub);
-    } else {
-      writeRel(t, a, aOrig.side, b, bOrig.side, _cfg.sepCovers);
-      _relStats[t].covers++;
-    }
-  }
-
-  if (!hasRefs(aOrig, bOrig)) return;
-
-  // handle references
-
-  const auto* referersA = _events[aOrig.side]->getRefs(aOrig.storeId, a, aSub);
-  const auto* referersB = _events[bOrig.side]->getRefs(bOrig.storeId, b, bSub);
-
-  if (expandB && referersB) {
-    for (const auto& idB : *referersB) {
-      writeCovers(t, a, aSub, aOrig, idB.first, idB.second, bOrig, true);
-    }
-  }
-
-  if (referersA) {
-    for (const auto& idA : *referersA) {
-      writeCovers(t, idA.first, idA.second, aOrig, b, bSub, bOrig, false);
-    }
-  }
-}
-
-// _____________________________________________________________________________
-void Sweeper::writeContains(size_t t, const std::string& a, size_t aSub,
-                            GeomOrigin aOrig, const std::string& b, size_t bSub,
-                            GeomOrigin bOrig, bool expandB) {
-  if (!sameGeom(a, aOrig.side, b, bOrig.side)) {
-    if (bSub > 0) {
-      std::unique_lock<std::mutex> lock(_mutsContains[t]);
-      _subContains[bOrig.side][t][b][a].insert(bSub);
-    } else {
-      writeRel(t, a, aOrig.side, b, bOrig.side, _cfg.sepContains);
-      _relStats[t].contains++;
-    }
-  }
-
-  if (!hasRefs(aOrig, bOrig)) return;
-
-  // handle references
-  const auto* referersA = _events[aOrig.side]->getRefs(aOrig.storeId, a, aSub);
-  const auto* referersB = _events[bOrig.side]->getRefs(bOrig.storeId, b, bSub);
-
-  if (expandB && referersB) {
-    for (const auto& idB : *referersB) {
-      writeContains(t, a, aSub, aOrig, idB.first, idB.second, bOrig, true);
-    }
-  }
-
-  if (referersA) {
-    for (const auto& idA : *referersA) {
-      writeContains(t, idA.first, idA.second, aOrig, b, bSub, bOrig, false);
-    }
-  }
-}
-
-// _____________________________________________________________________________
-bool Sweeper::notCrosses(const std::string& a, bool aSide,
-                         const std::string& b) {
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsNotCrosses[t]);
-    auto i = _subNotCrosses[aSide][t].find(a);
-    if (i != _subNotCrosses[aSide][t].end() && i->second.count(b)) return true;
-  }
-
-  return false;
-}
-
-// _____________________________________________________________________________
-bool Sweeper::notTouches(const std::string& a, bool aSide,
-                         const std::string& b) {
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsNotTouches[t]);
-    auto i = _subNotTouches[aSide][t].find(a);
-    if (i != _subNotTouches[aSide][t].end() && i->second.count(b)) return true;
-  }
-
-  return false;
-}
-
-// _____________________________________________________________________________
-bool Sweeper::coversAll(const std::string& a, const std::string& b,
-                        bool bSide) {
-  // does a cover *every* sub geometry of the multi geometry b? Note that this
-  // can already be answered while b is still being swept, as long as a is
-  // complete: no check between a and b can happen after a was flushed
-  if (!isMulti(b, bSide)) return false;
-
-  size_t covered = 0;
-
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsCovers[t]);
-    auto i = _subCovered[bSide][t].find(b);
-    if (i == _subCovered[bSide][t].end()) continue;
-    auto j = i->second.find(a);
-    if (j != i->second.end()) covered += j->second.size();
-  }
-
-  return covered == subSize(b, bSide);
-}
-
-// _____________________________________________________________________________
-bool Sweeper::notOverlaps(const std::string& a, bool aSide,
-                          const std::string& b) {
-  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::unique_lock<std::mutex> lock(_mutsNotOverlaps[t]);
-    auto i = _subNotOverlaps[aSide][t].find(a);
-    if (i != _subNotOverlaps[aSide][t].end() &&
-        i->second.find(b) != i->second.end())
-      return true;
-  }
-
-  return false;
 }
 
 // _____________________________________________________________________________
@@ -3123,10 +1761,10 @@ double Sweeper::euclideanDist(const I32Point& p1, const I32Point& p2, double) {
 
 // _____________________________________________________________________________
 double Sweeper::meterDist(const I32Point& p1, const I32Point& p2, double) {
-  return util::geo::haversineWebMerc(
-      DPoint{(p1.getX() * 1.0) / (PREC * 1.0), (p1.getY() * 1.0) / (PREC * 1.0)},
-      DPoint{(p2.getX() * 1.0) / (PREC * 1.0),
-             (p2.getY() * 1.0) / (PREC * 1.0)});
+  return util::geo::haversineWebMerc(DPoint{(p1.getX() * 1.0) / (PREC * 1.0),
+                                            (p1.getY() * 1.0) / (PREC * 1.0)},
+                                     DPoint{(p2.getX() * 1.0) / (PREC * 1.0),
+                                            (p2.getY() * 1.0) / (PREC * 1.0)});
 }
 
 // _____________________________________________________________________________
@@ -3192,8 +1830,8 @@ double Sweeper::distCheck(const I32Point& a, const Point* aMeta, const Area* b,
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a, const Area* b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const I32Point& a, const Area* b,
+                                             size_t t) const {
   _stats[t].totalComps++;
   if (_cfg.useBoxIds) {
     auto ts = TIME();
@@ -3201,10 +1839,10 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a, const Area* b,
     _stats[t].timeBoxIdIsectAreaPoint += TOOK(ts);
 
     // all boxes of a are fully contained in b, we are contained
-    if (r.first) return util::geo::M0FFFFF212;
+    if (r.first) return {util::geo::M0FFFFF212, 0, 2};
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF0FFF212;
+    if (r.first + r.second == 0) return {util::geo::MFF0FFF212, 0, 2};
   }
 
   auto ts = TIME();
@@ -3212,7 +1850,7 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a, const Area* b,
   _stats[t].timeFullGeoCheckAreaPoint += TOOK(ts);
   _stats[t].fullGeoChecksAreaPoint++;
 
-  return res;
+  return {res, 0, 2};
 }
 
 // _____________________________________________________________________________
@@ -3270,16 +1908,19 @@ double Sweeper::distCheck(const I32Point& a, const Point* aMeta, const Line* b,
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a,
-                                          const LineSegment<int32_t>& b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const I32Point& a,
+                                             const LineSegment<int32_t>& b,
+                                             size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += util::geo::dist(b.first, b.second);
+  _stats[t].anchorSum += 2;
   auto ts = TIME();
   auto res = util::geo::DE9IM(a, util::geo::XSortedLine<int32_t>(b));
   _stats[t].timeFullGeoCheckLinePoint += TOOK(ts);
   _stats[t].fullGeoChecksLinePoint++;
 
-  return res;
+  return {res, 0, 1};
 }
 
 // _____________________________________________________________________________
