@@ -4,25 +4,15 @@
 #ifndef SPATIALJOINS_SWEEPER_H_
 #define SPATIALJOINS_SWEEPER_H_
 
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <condition_variable>
 #include <exception>
-#include <functional>
 #include <mutex>
 #include <queue>
 #include <set>
 #include <stdexcept>
-#include <thread>
 #include <unordered_map>
-#include <unordered_set>
 
 #include "GeometryCache.h"
 #include "GeometryStore.h"
@@ -31,10 +21,6 @@
 #include "util/JobQueue.h"
 #include "util/geo/Geo.h"
 #include "util/geo/IntervalIdx.h"
-
-#ifndef POSIX_FADV_SEQUENTIAL
-#define POSIX_FADV_SEQUENTIAL 2
-#endif
 
 namespace sj {
 

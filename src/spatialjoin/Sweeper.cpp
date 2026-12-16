@@ -1,30 +1,13 @@
-#include <errno.h>
-#include <stdio.h>
-#include <unistd.h>
-#ifndef SPATIALJOIN_NO_ZLIB
-#include <zlib.h>
-#endif
-
-#ifndef SPATIALJOIN_NO_BZIP2
-#include <bzlib.h>
-#endif
-
 #include <algorithm>
-#include <cassert>
-#include <climits>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <set>
-#include <sstream>
+#include <limits>
+#include <thread>
 
 #include "BoxIds.h"
 #include "SweepEventList.h"
 #include "Sweeper.h"
 #include "util/Misc.h"
-#include "util/geo/IntervalIdx.h"
-#include "util/log/Log.h"
 
 using sj::GeomType;
 using sj::SubDE9IM;

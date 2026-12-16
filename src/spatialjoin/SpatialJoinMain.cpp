@@ -5,7 +5,6 @@
 #include <iostream>
 #include <memory>
 
-#include "BoxIds.h"
 #include "GeometryCache.h"
 #include "OutputWriter.h"
 #include "SpatialJoinCfg.h"
@@ -13,7 +12,6 @@
 #include "WKTParse.h"
 #include "util/Misc.h"
 #include "util/geo/Geo.h"
-#include "util/geo/DE9IMatrix.h"
 #include "util/log/Log.h"
 
 using sj::GeometryCache;
