@@ -1475,6 +1475,30 @@ int main(int, char**) {
       TEST(res.find("$multi overlaps big$") != std::string::npos);
       TEST(res.find("$big overlaps multi$") != std::string::npos);
     }
+
+    {
+      RunStats stats;
+      auto res =
+          fullRun(TEST_DATASET_DIR "/multitouchingmembers", cfg, &stats);
+
+      TEST(res.find("$a equals b$") != std::string::npos);
+      TEST(res.find("$b equals a$") != std::string::npos);
+      TEST(res.find("$a covers b$") != std::string::npos);
+      TEST(res.find("$b covers a$") != std::string::npos);
+      TEST(res.find("$a contains b$") != std::string::npos);
+      TEST(res.find("$b contains a$") != std::string::npos);
+      TEST(res.find("$a overlaps b$") == std::string::npos);
+      TEST(res.find("$b overlaps a$") == std::string::npos);
+
+      TEST(res.find("$a covers line$") != std::string::npos);
+      TEST(res.find("$a contains line$") != std::string::npos);
+      TEST(res.find("$b covers line$") != std::string::npos);
+      TEST(res.find("$b contains line$") != std::string::npos);
+      TEST(res.find("$a crosses line$") == std::string::npos);
+      TEST(res.find("$line crosses a$") == std::string::npos);
+      TEST(res.find("$b crosses line$") == std::string::npos);
+      TEST(res.find("$line crosses b$") == std::string::npos);
+    }
   }
 
   {

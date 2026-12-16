@@ -1,3 +1,5 @@
+#include "Sweeper.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -6,7 +8,6 @@
 
 #include "BoxIds.h"
 #include "SweepEventList.h"
-#include "Sweeper.h"
 #include "util/Misc.h"
 
 using sj::GeomType;
@@ -196,9 +197,15 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
         // for each dimension!
         for (size_t d = 0; d < 3; d++) {
           const auto& subs = a.second;
-          it->second.subsA[d].insert(subs.subsA[d].begin(), subs.subsA[d].end());
-          it->second.subsB[d].insert(subs.subsB[d].begin(), subs.subsB[d].end());
+          it->second.subsA[d].insert(subs.subsA[d].begin(),
+                                     subs.subsA[d].end());
+          it->second.subsB[d].insert(subs.subsB[d].begin(),
+                                     subs.subsB[d].end());
         }
+        it->second.coveredA.insert(a.second.coveredA.begin(),
+                                   a.second.coveredA.end());
+        it->second.coveredB.insert(a.second.coveredB.begin(),
+                                   a.second.coveredB.end());
       } else {
         it = subDE9IM.emplace_hint(it, a.first, a.second);
       }
@@ -232,8 +239,20 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
       corrB.EB(d);
 
       // merge the correction matrices in
-      if (dimsA[d] > a.second.subsA[d].size()) de9im.elementwiseMax({corrA, d, 0});
-      if (dimsB[d] > a.second.subsB[d].size()) de9im.elementwiseMax({corrB, 0, d});
+      if (dimsA[d] > a.second.subsA[d].size())
+        de9im.elementwiseMax({corrA, d, 0});
+      if (dimsB[d] > a.second.subsB[d].size())
+        de9im.elementwiseMax({corrB, 0, d});
+    }
+
+    if (a.second.coveredA.size() == dimsA[0] + dimsA[1] + dimsA[2]) {
+      de9im.IE(util::geo::F);
+      de9im.BE(util::geo::F);
+    }
+    if (a.second.coveredB.size() > 0 &&
+        a.second.coveredB.size() == dimsB[0] + dimsB[1] + dimsB[2]) {
+      de9im.EI(util::geo::F);
+      de9im.EB(util::geo::F);
     }
 
     if (_cfg.de9imFilter.matches(de9im)) {
@@ -702,7 +721,7 @@ util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
   _stats[t].totalComps++;
   _stats[t].lineCmps++;
   _stats[t].lineLenSum += std::max(util::geo::dist(a.first, a.second),
-                                    util::geo::dist(b.first, b.second));
+                                   util::geo::dist(b.first, b.second));
   _stats[t].anchorSum += 2;
   auto ts = TIME();
 
@@ -859,7 +878,7 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
         auto& m = _subDE9IM[bOrig.side][t][b];
         auto i = m.lower_bound(a);
         if (i == m.end() || i->first != a) {
-          i = m.emplace_hint(i, a, SubDE9IM{de9im.transpose(), {}, {}});
+          i = m.emplace_hint(i, a, SubDE9IM{de9im.transpose(), {}, {}, {}, {}});
         } else if (aSub > 0) {
           i->second.m.elementwiseMax(de9im.transpose());
         } else {
@@ -869,12 +888,14 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
         // for both sides, track which members we have seen
         i->second.subsA[de9im.getDimRight()].insert(bSub);
         i->second.subsB[de9im.getDimLeft()].insert(aSub);
+        if (aSub > 0 && de9im.covers()) i->second.coveredA.insert(bSub);
+        if (aSub > 0 && de9im.covered()) i->second.coveredB.insert(aSub);
       }
       if (aSub > 0) {
         auto& m = _subDE9IM[aOrig.side][t][a];
         auto i = m.lower_bound(b);
         if (i == m.end() || i->first != b) {
-          i = m.emplace_hint(i, b, SubDE9IM{de9im, {}, {}});
+          i = m.emplace_hint(i, b, SubDE9IM{de9im, {}, {}, {}, {}});
         } else if (bSub > 0) {
           i->second.m.elementwiseMax(de9im);
         } else {
@@ -884,6 +905,8 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
         // for both sides, track which members we have seen
         i->second.subsA[de9im.getDimLeft()].insert(aSub);
         i->second.subsB[de9im.getDimRight()].insert(bSub);
+        if (bSub > 0 && de9im.covered()) i->second.coveredA.insert(aSub);
+        if (bSub > 0 && de9im.covers()) i->second.coveredB.insert(bSub);
       }
     } else {
       if (_cfg.de9imFilter.matches(de9im)) {

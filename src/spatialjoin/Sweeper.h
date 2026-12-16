@@ -127,6 +127,7 @@ typedef std::priority_queue<MultiEventPos, std::vector<MultiEventPos>,
 struct SubDE9IM {
   util::geo::DE9IMatrixDim m;
   std::set<size_t> subsA[3], subsB[3];
+  std::set<size_t> coveredA, coveredB;
 };
 
 class Sweeper {
