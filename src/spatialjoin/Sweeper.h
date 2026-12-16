@@ -11,12 +11,14 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <exception>
 #include <functional>
 #include <mutex>
 #include <queue>
+#include <set>
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
@@ -139,6 +141,11 @@ typedef std::priority_queue<MultiEventPos, std::vector<MultiEventPos>,
                             MultiEventCmp>
     MultiEventQueue;
 
+struct SubDE9IM {
+  util::geo::DE9IMatrixDim m;
+  std::set<size_t> subsA[3], subsB[3];
+};
+
 class Sweeper {
  public:
   Sweeper(SpatialJoinCfg cfg, const GeometryCache* geomCache)
@@ -163,14 +170,15 @@ class Sweeper {
 
  private:
   // metadata of the multi geometries, available after their multi-IN event
-  size_t subSize(const std::string& gid, bool side) const {
+
+  std::array<size_t, 3> subDims(const std::string& gid, bool side) const {
     SharedLock lock(_multiMetaMtx);
-    return _subSizes[side].at(gid);
+    return _subDims[side].at(gid);
   }
 
   bool isMulti(const std::string& gid, bool side) const {
     SharedLock lock(_multiMetaMtx);
-    return _subSizes[side].find(gid) != _subSizes[side].end();
+    return _subDims[side].find(gid) != _subDims[side].end();
   }
 
   util::geo::I32Point multiRightPoint(const std::string& gid, bool side) const {
@@ -341,8 +349,7 @@ class Sweeper {
 
   std::vector<std::unordered_map<std::string, std::map<std::string, double>>>
       _subDistance[2];
-  std::vector<std::unordered_map<
-      std::string, std::map<std::string, util::geo::DE9IMatrixDim>>>
+  std::vector<std::unordered_map<std::string, std::map<std::string, SubDE9IM>>>
       _subDE9IM[2];
   std::vector<
       std::unordered_map<std::string, std::map<std::string, std::set<size_t>>>>
@@ -373,7 +380,7 @@ class Sweeper {
   // processed, keyed by their store and their offset in its multi store
   std::map<std::pair<uint8_t, size_t>, std::string> _openMultiIDs[2];
 
-  std::unordered_map<std::string, size_t> _subSizes[2];
+  std::unordered_map<std::string, std::array<size_t, 3>> _subDims[2];
   std::unordered_map<std::string, util::geo::I32Point> _multiRightPoint[2];
   mutable SharedMutex _multiMetaMtx;
 

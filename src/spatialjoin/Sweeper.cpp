@@ -28,6 +28,7 @@
 
 using sj::GeomCheckRes;
 using sj::GeomType;
+using sj::SubDE9IM;
 using sj::Sweeper;
 using sj::boxids::boxIdIsect;
 using sj::boxids::boxIdIsectPadded;
@@ -105,14 +106,16 @@ void Sweeper::clearMultis(bool force) {
 std::vector<sj::BoxVal> Sweeper::multiIn(const BoxVal& multiIn, bool side) {
   auto multi = store(multiIn.storeId()).multiStore().getMulti(getId(multiIn));
 
-  // the number of members, and the rightmost point of the OUT events
-  size_t subSize = 0;
+  // the number of members **per dimension**
+  std::array<size_t, 3> subDims{};
+
+  // the rightmost point of the OUT events
   util::geo::I32Point rightPoint;
   bool hasRightPoint = false;
 
   for (const auto& event : multi.events) {
     if (event.in()) {
-      subSize++;
+      subDims[isArea(event.type()) ? 2 : isLine(event.type()) ? 1 : 0]++;
     } else if (!hasRightPoint || event.point().getX() > rightPoint.getX()) {
       rightPoint = event.point();
       hasRightPoint = true;
@@ -121,7 +124,7 @@ std::vector<sj::BoxVal> Sweeper::multiIn(const BoxVal& multiIn, bool side) {
 
   {
     ExclusiveLock lock(_multiMetaMtx);
-    _subSizes[side][multi.id] = subSize;
+    _subDims[side][multi.id] = subDims;
     _multiRightPoint[side][multi.id] = rightPoint;
   }
 
@@ -197,10 +200,10 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
   }
 
   // collect DE9IM, if requested
-  std::map<std::string, util::geo::DE9IMatrixDim> subDE9IM;
+  std::map<std::string, SubDE9IM> subDE9IM;
 
   for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::map<std::string, util::geo::DE9IMatrixDim> cur;
+    std::map<std::string, SubDE9IM> cur;
     {
       std::unique_lock<std::mutex> lock(_mutsDE9IM[t]);
       auto i = _subDE9IM[sideA][t].find(gidA);
@@ -223,9 +226,16 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
       while (it != subDE9IM.end() && it->first < a.first) it++;
       if (it != subDE9IM.end() && it->first == a.first) {
         if (isMulti(a.first, sideB)) {
-          it->second.elementwiseMax(a.second);
+          it->second.m.elementwiseMax(a.second.m);
         } else {
-          it->second.uniteRowGeoms(a.second);
+          it->second.m.uniteRowGeoms(a.second.m);
+        }
+
+        // for each dimension!
+        for (size_t d = 0; d < 3; d++) {
+          const auto& subs = a.second;
+          it->second.subsA[d].insert(subs.subsA[d].begin(), subs.subsA[d].end());
+          it->second.subsB[d].insert(subs.subsB[d].begin(), subs.subsB[d].end());
         }
       } else {
         it = subDE9IM.emplace_hint(it, a.first, a.second);
@@ -233,19 +243,44 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
     }
   }
 
-  for (const auto& a : subDE9IM) {
+  // the subs sizes of a, per dim
+  const auto dimsA = subDims(gidA, sideA);
+
+  for (auto& a : subDE9IM) {
     // avoid double writing of de9im matrix
     if (isMulti(a.first, sideB) &&
         std::make_pair(sideB, a.first) < std::make_pair(sideA, gidA))
       continue;
 
-    if (_cfg.de9imFilter.matches(a.second)) {
-      writeRel(tOut, gidA, sideA, a.first, sideB, a.second.getMatrixDim());
+    auto& de9im = a.second.m;
+
+    // the subs sizes of a, per dim
+    const auto dimsB = isMulti(a.first, sideB) ? subDims(a.first, sideB)
+                                               : std::array<size_t, 3>{};
+
+    for (uint8_t d = 0; d < 3; d++) {
+      util::geo::DE9IMatrix corrA, corrB;
+
+      // prepare "correction" matrices with correct exterior entries
+      // note: matrix entries with 0 mean false, 1 mean 0, 2 mean 1, 3 mean 2
+      // so d+1 means "matrix entry of d" and "d" means "matrix entry of d-1"
+      corrA.IE(d + 1);
+      corrA.BE(d);
+      corrB.EI(d + 1);
+      corrB.EB(d);
+
+      // merge the correction matrices in
+      if (dimsA[d] > a.second.subsA[d].size()) de9im.elementwiseMax({corrA, d, 0});
+      if (dimsB[d] > a.second.subsB[d].size()) de9im.elementwiseMax({corrB, 0, d});
+    }
+
+    if (_cfg.de9imFilter.matches(de9im)) {
+      writeRel(tOut, gidA, sideA, a.first, sideB, de9im.getMatrixDim());
       _relStats[tOut].de9im++;
     }
-    if (_cfg.de9imFilter.matches(a.second.transpose())) {
+    if (_cfg.de9imFilter.matches(de9im.transpose())) {
       writeRel(tOut, a.first, sideB, gidA, sideA,
-               a.second.transpose().getMatrixDim());
+               de9im.transpose().getMatrixDim());
       _relStats[tOut].de9im++;
     }
   }
@@ -274,7 +309,7 @@ RelStats Sweeper::sweep(const SweepEventList* eventsA,
   _finishedMultis = {};
   for (size_t side = 0; side < 2; side++) {
     _openMultiIDs[side].clear();
-    _subSizes[side].clear();
+    _subDims[side].clear();
     _multiRightPoint[side].clear();
   }
 
@@ -835,23 +870,31 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
         auto& m = _subDE9IM[bOrig.side][t][b];
         auto i = m.lower_bound(a);
         if (i == m.end() || i->first != a) {
-          m.emplace_hint(i, a, de9im.transpose());
+          i = m.emplace_hint(i, a, SubDE9IM{de9im.transpose(), {}, {}});
         } else if (aSub > 0) {
-          i->second.elementwiseMax(de9im.transpose());
+          i->second.m.elementwiseMax(de9im.transpose());
         } else {
-          i->second.uniteRowGeoms(de9im.transpose());
+          i->second.m.uniteRowGeoms(de9im.transpose());
         }
+
+        // for both sides, track which members we have seen
+        i->second.subsA[de9im.getDimRight()].insert(bSub);
+        i->second.subsB[de9im.getDimLeft()].insert(aSub);
       }
       if (aSub > 0) {
         auto& m = _subDE9IM[aOrig.side][t][a];
         auto i = m.lower_bound(b);
         if (i == m.end() || i->first != b) {
-          m.emplace_hint(i, b, de9im);
+          i = m.emplace_hint(i, b, SubDE9IM{de9im, {}, {}});
         } else if (bSub > 0) {
-          i->second.elementwiseMax(de9im);
+          i->second.m.elementwiseMax(de9im);
         } else {
-          i->second.uniteRowGeoms(de9im);
+          i->second.m.uniteRowGeoms(de9im);
         }
+
+        // for both sides, track which members we have seen
+        i->second.subsA[de9im.getDimLeft()].insert(aSub);
+        i->second.subsB[de9im.getDimRight()].insert(bSub);
       }
     } else {
       if (_cfg.de9imFilter.matches(de9im)) {
