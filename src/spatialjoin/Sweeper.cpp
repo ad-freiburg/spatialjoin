@@ -276,12 +276,12 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
 
     if (_cfg.de9imFilter.matches(de9im)) {
       writeRel(tOut, gidA, sideA, a.first, sideB, de9im.getMatrixDim());
-      countRel(tOut, m);
+      countRel(tOut, de9im);
     }
     if (_cfg.de9imFilter.matches(de9im.transpose())) {
       writeRel(tOut, a.first, sideB, gidA, sideA,
                de9im.transpose().getMatrixDim());
-      countRel(tOut, m.transpose());
+      countRel(tOut, de9im.transpose());
     }
   }
 }
@@ -324,28 +324,10 @@ RelStats Sweeper::sweep(const SweepEventList* eventsA,
   _checks.assign(_cfg.numThreads, {});
   _curX.assign(_cfg.numThreads, {});
   for (size_t side = 0; side < 2; side++) {
-    _subEquals[side].assign(_cfg.numThreads + 1, {});
-    _subCovered[side].assign(_cfg.numThreads + 1, {});
-    _subContains[side].assign(_cfg.numThreads + 1, {});
     _subDistance[side].assign(_cfg.numThreads + 1, {});
     _subDE9IM[side].assign(_cfg.numThreads + 1, {});
-    _subNotOverlaps[side].assign(_cfg.numThreads + 1, {});
-    _subOverlaps[side].assign(_cfg.numThreads + 1, {});
-    _subNotTouches[side].assign(_cfg.numThreads + 1, {});
-    _subNotCrosses[side].assign(_cfg.numThreads + 1, {});
-    _subCrosses[side].assign(_cfg.numThreads + 1, {});
-    _subTouches[side].assign(_cfg.numThreads + 1, {});
   }
 
-  _mutsEquals = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsCovers = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsContains = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsOverlaps = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsNotOverlaps = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsNotTouches = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsTouches = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsNotCrosses = std::vector<std::mutex>(_cfg.numThreads + 1);
-  _mutsCrosses = std::vector<std::mutex>(_cfg.numThreads + 1);
   _mutsDistance = std::vector<std::mutex>(_cfg.numThreads + 1);
   _mutsDE9IM = std::vector<std::mutex>(_cfg.numThreads + 1);
   _atomicCurX = std::vector<std::atomic<int32_t>>(_cfg.numThreads + 1);

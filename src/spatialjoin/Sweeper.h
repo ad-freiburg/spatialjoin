@@ -286,11 +286,6 @@ class Sweeper {
 
   void prefetch(const Job& job, const Job* prev) const;
 
-  bool notOverlaps(const std::string& a, bool aSide, const std::string& b);
-  bool coversAll(const std::string& a, const std::string& b, bool bSide);
-  bool notTouches(const std::string& a, bool aSide, const std::string& b);
-  bool notCrosses(const std::string& a, bool aSide, const std::string& b);
-
   std::shared_ptr<sj::Point> getPoint(const JobVal& j, size_t t) const;
   static bool isPoint(GeomType gt) { return gt == POINT || gt == FOLDED_POINT; }
 
@@ -352,27 +347,6 @@ class Sweeper {
       _subDistance[2];
   std::vector<std::unordered_map<std::string, std::map<std::string, SubDE9IM>>>
       _subDE9IM[2];
-  std::vector<
-      std::unordered_map<std::string, std::map<std::string, std::set<size_t>>>>
-      _subContains[2];
-  std::vector<
-      std::unordered_map<std::string, std::map<std::string, std::set<size_t>>>>
-      _subCovered[2];
-  std::vector<
-      std::unordered_map<std::string, std::map<std::string, std::set<size_t>>>>
-      _subEquals[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subTouches[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subNotTouches[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subCrosses[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subNotCrosses[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subOverlaps[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subNotOverlaps[2];
 
   // multi geometries whose OUT event has been processed, with their side
   std::queue<std::pair<BoxVal, bool>> _finishedMultis;
@@ -389,15 +363,6 @@ class Sweeper {
 
   util::JobQueue<JobBatch> _jobs;
 
-  std::vector<std::mutex> _mutsEquals;
-  std::vector<std::mutex> _mutsCovers;
-  std::vector<std::mutex> _mutsContains;
-  std::vector<std::mutex> _mutsTouches;
-  std::vector<std::mutex> _mutsNotTouches;
-  std::vector<std::mutex> _mutsCrosses;
-  std::vector<std::mutex> _mutsNotCrosses;
-  std::vector<std::mutex> _mutsOverlaps;
-  std::vector<std::mutex> _mutsNotOverlaps;
   std::vector<std::mutex> _mutsDistance;
   std::vector<std::mutex> _mutsDE9IM;
 
