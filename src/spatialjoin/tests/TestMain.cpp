@@ -54,11 +54,23 @@ std::string fullRun(const std::vector<std::string>& files,
 
   {
     sj::OutputWriter outWriter(cfg.numThreads, "$", "$\n", ".resTmp", ".");
-    cfg.writeRelCb = [&outWriter](size_t t, const char* a, size_t an,
-                                  const char* b, size_t bn, const char* pred,
-                                  size_t predn) {
-      outWriter.writeRelCb(t, a, an, b, bn, pred, predn);
-    };
+    if (cfg.withinDist >= 0) {
+      cfg.writeRelCb = [&outWriter](size_t t, const char* a, size_t an,
+                                    const char* b, size_t bn, uint64_t pred) {
+        outWriter.writeRelCbDist(t, a, an, b, bn, pred);
+      };
+    } else if (cfg.computeDE9IM) {
+      cfg.writeRelCb = [&outWriter](size_t t, const char* a, size_t an,
+                                    const char* b, size_t bn, uint64_t pred) {
+        outWriter.writeRelCbDE9IM(t, a, an, b, bn, pred);
+      };
+    } else {
+      cfg.writeRelCb = [&outWriter, &cfg](size_t t, const char* a, size_t an,
+                                          const char* b, size_t bn,
+                                          uint64_t pred) {
+        outWriter.writeRelCbRelations(t, a, an, b, bn, pred, cfg);
+      };
+    }
     GeometryCache geomCache(cfg);
 
     std::vector<std::unique_ptr<sj::GeometryStore>> geomStores;
@@ -1113,8 +1125,8 @@ int main(int, char**) {
       TEST(res.find("$17 crosses 22$") == std::string::npos);
       TEST(res.find("$22 crosses 17$") == std::string::npos);
 
-      TEST(res.find("$17 overlaps 22$") == std::string::npos);
-      TEST(res.find("$22 overlaps 17$") == std::string::npos);
+      TEST(res.find("$17 overlaps 22$") != std::string::npos);
+      TEST(res.find("$22 overlaps 17$") != std::string::npos);
 
       TEST(res.find("$24 covers 25$") != std::string::npos);
 
@@ -1214,8 +1226,8 @@ int main(int, char**) {
       TEST(res.find("$17 crosses 22$") == std::string::npos);
       TEST(res.find("$22 crosses 17$") == std::string::npos);
 
-      TEST(res.find("$17 overlaps 22$") == std::string::npos);
-      TEST(res.find("$22 overlaps 17$") == std::string::npos);
+      TEST(res.find("$17 overlaps 22$") != std::string::npos);
+      TEST(res.find("$22 overlaps 17$") != std::string::npos);
 
       TEST(res.find("$24 covers 25$") != std::string::npos);
 

@@ -637,7 +637,7 @@ util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Line* a, const Area* b,
         r.first > 0) {
       // this is an incomplete matrix by design, specified to return true
       // for only intersects() and crosses1vs2()
-      return {util::geo::M1F1FFFFF2, 1, 2};
+      return {util::geo::M1F1FFF2F2, 1, 2};
     }
   }
 

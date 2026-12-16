@@ -145,7 +145,8 @@ class Sweeper {
       : _cfg(cfg),
         _geomCache(geomCache),
         _jobs(std::max<size_t>(1, 2 * cfg.numThreads)),
-        _dontNeedFullDE9IM(_cfg.de9imFilter == util::geo::FANY) {
+        _dontNeedFullDE9IM(!_cfg.computeDE9IM &&
+                           _cfg.de9imFilter == util::geo::FANY) {
     if (cfg.numThreads == 0)
       throw std::runtime_error("Need at least one worker thread");
   }
