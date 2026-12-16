@@ -276,12 +276,12 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
 
     if (_cfg.de9imFilter.matches(de9im)) {
       writeRel(tOut, gidA, sideA, a.first, sideB, de9im.getMatrixDim());
-      _relStats[tOut].de9im++;
+      countRel(tOut, m);
     }
     if (_cfg.de9imFilter.matches(de9im.transpose())) {
       writeRel(tOut, a.first, sideB, gidA, sideA,
                de9im.transpose().getMatrixDim());
-      _relStats[tOut].de9im++;
+      countRel(tOut, m.transpose());
     }
   }
 }
@@ -604,6 +604,9 @@ sj::Area Sweeper::areaFromSimpleArea(const SimpleArea* sa) const {
 util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Area* a, const Area* b,
                                              size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].areaCmps++;
+  _stats[t].areaSizeSum += std::max(a->geom.area(), b->geom.area());
+  _stats[t].anchorSum += std::max(a->geom.size() / 2, b->geom.size() / 2);
   // cheap equivalence check
   if (a == b || a->geom == b->geom) {
     // equivalent!
@@ -651,6 +654,11 @@ util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Area* a, const Area* b,
 util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Line* a, const Area* b,
                                              size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].areaCmps++;
+  _stats[t].areaSizeSum += b->geom.area();
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += a->geom.length();
+  _stats[t].anchorSum += std::max(a->geom.size() / 2, b->geom.size() / 2);
   if (_cfg.useBoxIds) {
     auto ts = TIME();
     auto r = boxIdIsect(a->boxIds, b->boxIds);
@@ -688,6 +696,9 @@ util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Line* a, const Area* b,
 util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Line* a, const Line* b,
                                              size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += std::max(a->geom.length(), b->geom.length());
+  _stats[t].anchorSum += std::max(a->geom.size() / 2, b->geom.size() / 2);
   // cheap equivalence check
   if (a == b || a->geom == b->geom) {
     // equivalent!
@@ -715,6 +726,11 @@ util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Line* a, const Line* b,
 util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
                                              const Area* b, size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].areaCmps++;
+  _stats[t].areaSizeSum += b->geom.area();
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += util::geo::dist(a.first, a.second);
+  _stats[t].anchorSum += std::max((size_t)2, b->geom.size() / 2);
   if (_cfg.useBoxIds) {
     auto ts = TIME();
     auto r = boxIdIsect({{1, 0}, {getBoxId(a.first), 0}}, b->boxIds);
@@ -740,6 +756,10 @@ util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
                                              const LineSegment<int32_t>& b,
                                              size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += std::max(util::geo::dist(a.first, a.second),
+                                    util::geo::dist(b.first, b.second));
+  _stats[t].anchorSum += 2;
   auto ts = TIME();
 
   // no need to do a full sweep for two simple lines with all the required
@@ -802,6 +822,10 @@ util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
 util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
                                              const Line* b, size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum +=
+      std::max(util::geo::dist(a.first, a.second), b->geom.length());
+  _stats[t].anchorSum += std::max((size_t)2, b->geom.size() / 2);
   if (_cfg.useBoxIds) {
     auto ts = TIME();
     auto r = boxIdIsect({{1, 0}, {getBoxId(a.first), 0}}, b->boxIds);
@@ -822,6 +846,9 @@ util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
 util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const I32Point& a, const Line* b,
                                              size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += b->geom.length();
+  _stats[t].anchorSum += b->geom.size() / 2;
   if (_cfg.useBoxIds) {
     auto ts = TIME();
     auto r = boxIdIsect({{1, 0}, {getBoxId(a), 0}}, b->boxIds);
@@ -852,6 +879,24 @@ void Sweeper::writeRel(size_t t, const std::string& a, bool aSide,
   _cfg.writeRelCb(t, a.c_str(), a.size(), b.c_str(), b.size(), pred);
 
   _stats[t].timeWrite += TOOK(ts);
+}
+
+// ____________________________________________________________________________
+void Sweeper::countRel(size_t t, const util::geo::DE9IMatrixDim& de9im) {
+  auto& stats = _relStats[t];
+
+  if (_cfg.computeDE9IM) {
+    stats.de9im++;
+    return;
+  }
+
+  stats.intersects += de9im.intersects();
+  stats.equals += de9im.equals();
+  stats.covers += de9im.covers();
+  stats.contains += de9im.contains();
+  stats.overlaps += de9im.overlaps();
+  stats.crosses += de9im.crosses();
+  stats.touches += de9im.touches();
 }
 
 // ____________________________________________________________________________
@@ -898,11 +943,11 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
       }
     } else {
       if (_cfg.de9imFilter.matches(de9im)) {
-        _relStats[t].de9im++;
+        countRel(t, de9im);
         writeRel(t, a, aOrig.side, b, bOrig.side, de9im.getMatrixDim());
       }
       if (_cfg.de9imFilter.matches(de9im.transpose())) {
-        _relStats[t].de9im++;
+        countRel(t, de9im.transpose());
         writeRel(t, b, bOrig.side, a, aOrig.side,
                  de9im.transpose().getMatrixDim());
       }
@@ -1054,6 +1099,7 @@ void Sweeper::doDE9IMCheck(const JobVal cur, const JobVal sv, size_t t) {
     auto p1 = cur.point;
     auto p2 = sv.point;
     _stats[t].totalComps++;
+    _stats[t].anchorSum += 1;
 
     auto de9im = DE9IM(p1, p2);
 
@@ -1899,6 +1945,9 @@ util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const I32Point& a,
                                              const LineSegment<int32_t>& b,
                                              size_t t) const {
   _stats[t].totalComps++;
+  _stats[t].lineCmps++;
+  _stats[t].lineLenSum += util::geo::dist(b.first, b.second);
+  _stats[t].anchorSum += 2;
   auto ts = TIME();
   auto res = util::geo::DE9IM(a, util::geo::XSortedLine<int32_t>(b));
   _stats[t].timeFullGeoCheckLinePoint += TOOK(ts);

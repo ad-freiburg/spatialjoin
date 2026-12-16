@@ -267,6 +267,7 @@ class Sweeper {
 
   void writeRel(size_t t, const std::string& a, bool aSide,
                 const std::string& b, bool bSide, const uint64_t pred);
+  void countRel(size_t t, const util::geo::DE9IMatrixDim& de9im);
   void writeDE9IM(size_t t, const std::string& a, size_t aSub, GeomOrigin aOrig,
                   const std::string& b, size_t bSub, GeomOrigin bOrig,
                   util::geo::DE9IMatrixDim de9im, bool expandB = true,
