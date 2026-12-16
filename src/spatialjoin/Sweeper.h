@@ -121,9 +121,6 @@ inline bool operator==(const Job& a, const Job& b) {
 
 typedef std::vector<Job> JobBatch;
 
-// intersects, contains, covers, touches, crosses / overlaps
-typedef std::tuple<bool, bool, bool, bool, bool> GeomCheckRes;
-
 // a position in the sweep events of the multi geometries merged in during the
 // sweep, as (slot of the multi geometry, position of the event)
 typedef std::pair<size_t, size_t> MultiEventPos;

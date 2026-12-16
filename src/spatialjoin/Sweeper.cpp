@@ -26,7 +26,6 @@
 #include "util/geo/IntervalIdx.h"
 #include "util/log/Log.h"
 
-using sj::GeomCheckRes;
 using sj::GeomType;
 using sj::SubDE9IM;
 using sj::Sweeper;
@@ -34,42 +33,22 @@ using sj::boxids::boxIdIsect;
 using sj::boxids::boxIdIsectPadded;
 using sj::boxids::BoxIdList;
 using sj::boxids::getBoxId;
-using sj::boxids::getBoxIds;
 using sj::boxids::inCellWithPadding;
-using sj::boxids::packBoxIds;
-using util::preadAll;
-using util::pwriteAll;
-using util::readAll;
-using util::writeAll;
-using util::geo::area;
 using util::geo::DE9IM;
 using util::geo::DPoint;
-using util::geo::FPoint;
 using util::geo::getBoundingBox;
 using util::geo::I32Box;
-using util::geo::I32Line;
-using util::geo::I32MultiLine;
-using util::geo::I32MultiPoint;
-using util::geo::I32MultiPolygon;
 using util::geo::I32Point;
-using util::geo::I32Polygon;
 using util::geo::I32XSortedLine;
 using util::geo::I32XSortedPolygon;
-using util::geo::intersectsContainsCovers;
-using util::geo::intersectsCovers;
 using util::geo::LineSegment;
 using util::geo::Point;
 using util::geo::webMercToLatLng;
-using util::LogLevel::DEBUG;
-using util::LogLevel::ERROR;
-using util::LogLevel::INFO;
-using util::LogLevel::VDEBUG;
-using util::LogLevel::WARN;
 
 // _____________________________________________________________________________
 void Sweeper::clearMultis(bool force) {
   JobBatch curBatch;
-  size_t batchSize = _cfg.withinDist >= 0 || _cfg.computeDE9IM ? 10 : 1000;
+  size_t batchSize = 500;
   int32_t curMinThreadX = std::numeric_limits<int32_t>::max();
 
   for (size_t i = 0; i < _cfg.numThreads; i++) {
