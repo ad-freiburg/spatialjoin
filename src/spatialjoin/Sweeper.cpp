@@ -197,59 +197,58 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
   }
 
   // collect DE9IM, if requested
-    std::map<std::string, util::geo::DE9IMatrix> subDE9IM;
+  std::map<std::string, util::geo::DE9IMatrixDim> subDE9IM;
 
-    for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-      std::map<std::string, util::geo::DE9IMatrix> cur;
-      {
-        std::unique_lock<std::mutex> lock(_mutsDE9IM[t]);
-        auto i = _subDE9IM[sideA][t].find(gidA);
-        if (i == _subDE9IM[sideA][t].end()) continue;
+  for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
+    std::map<std::string, util::geo::DE9IMatrixDim> cur;
+    {
+      std::unique_lock<std::mutex> lock(_mutsDE9IM[t]);
+      auto i = _subDE9IM[sideA][t].find(gidA);
+      if (i == _subDE9IM[sideA][t].end()) continue;
 
-        // swap i->second into cur, is deleted anyhow, and free
-        // the lock immediately after
-        cur.swap(i->second);
-        _subDE9IM[sideA][t].erase(i);
-      }
+      // swap i->second into cur, is deleted anyhow, and free
+      // the lock immediately after
+      cur.swap(i->second);
+      _subDE9IM[sideA][t].erase(i);
+    }
 
-      if (subDE9IM.empty()) {
-        subDE9IM.swap(cur);
-        continue;
-      }
+    if (subDE9IM.empty()) {
+      subDE9IM.swap(cur);
+      continue;
+    }
 
-      // aggregate over the parts of gidA, see writeDE9IM()
-      auto it = subDE9IM.begin();
-      for (const auto& a : cur) {
-        while (it != subDE9IM.end() && it->first < a.first) it++;
-        if (it != subDE9IM.end() && it->first == a.first) {
-          if (isMulti(a.first, sideB)) {
-            it->second.elementwiseMax(a.second);
-          } else {
-            it->second.uniteRowGeoms(a.second);
-          }
+    // aggregate over the parts of gidA, see writeDE9IM()
+    auto it = subDE9IM.begin();
+    for (const auto& a : cur) {
+      while (it != subDE9IM.end() && it->first < a.first) it++;
+      if (it != subDE9IM.end() && it->first == a.first) {
+        if (isMulti(a.first, sideB)) {
+          it->second.elementwiseMax(a.second);
         } else {
-          it = subDE9IM.emplace_hint(it, a.first, a.second);
+          it->second.uniteRowGeoms(a.second);
         }
+      } else {
+        it = subDE9IM.emplace_hint(it, a.first, a.second);
       }
     }
+  }
 
-    for (const auto& a : subDE9IM) {
-      // avoid double writing of de9im matrix
-      if (isMulti(a.first, sideB) &&
-          std::make_pair(sideB, a.first) < std::make_pair(sideA, gidA))
-        continue;
+  for (const auto& a : subDE9IM) {
+    // avoid double writing of de9im matrix
+    if (isMulti(a.first, sideB) &&
+        std::make_pair(sideB, a.first) < std::make_pair(sideA, gidA))
+      continue;
 
-      if (_cfg.de9imFilter.matches(a.second)) {
-        writeRel(tOut, gidA, sideA, a.first, sideB,
-                 a.second.getMatrix());
-        _relStats[tOut].de9im++;
-      }
-      if (_cfg.de9imFilter.matches(a.second.transpose())) {
-        writeRel(tOut, a.first, sideB, gidA, sideA,
-                 a.second.transpose().getMatrix());
-        _relStats[tOut].de9im++;
-      }
+    if (_cfg.de9imFilter.matches(a.second)) {
+      writeRel(tOut, gidA, sideA, a.first, sideB, a.second.getMatrixDim());
+      _relStats[tOut].de9im++;
     }
+    if (_cfg.de9imFilter.matches(a.second.transpose())) {
+      writeRel(tOut, a.first, sideB, gidA, sideA,
+               a.second.transpose().getMatrixDim());
+      _relStats[tOut].de9im++;
+    }
+  }
 }
 
 // _____________________________________________________________________________
@@ -567,13 +566,13 @@ sj::Area Sweeper::areaFromSimpleArea(const SimpleArea* sa) const {
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Area* a, const Area* b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Area* a, const Area* b,
+                                             size_t t) const {
   _stats[t].totalComps++;
   // cheap equivalence check
   if (a == b || a->geom == b->geom) {
     // equivalent!
-    return util::geo::M2FFF1FFF2;
+    return {util::geo::M2FFF1FFF2, 2, 2};
   }
 
   if (_cfg.useBoxIds) {
@@ -582,10 +581,11 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Area* a, const Area* b,
     _stats[t].timeBoxIdIsectAreaArea += TOOK(ts);
 
     // all boxes of a are fully contained in b, a is fully contained in b
-    if (r.first == a->boxIds.front().first) return util::geo::M2FF1FF212;
+    if (r.first == a->boxIds.front().first)
+      return {util::geo::M2FF1FF212, 2, 2};
 
     // no box shared, we cannot have any spatial relation
-    if (r.first + r.second == 0) return util::geo::MFF2FF1212;
+    if (r.first + r.second == 0) return {util::geo::MFF2FF1212, 2, 2};
 
     if (_dontNeedFullDE9IM) {
       // at least one box is fully contained, so we intersect
@@ -599,7 +599,7 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Area* a, const Area* b,
             !util::geo::contains(b->geom.boundingBox(), a->geom.boundingBox()))
           // this is an incomplete matrix by design, specified to return true
           // for only intersects() and overlaps02()
-          return util::geo::M2F2FFF2F2;
+          return {util::geo::M2F2FFF2F2, 2, 2};
       }
     }
   }
@@ -609,12 +609,12 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Area* a, const Area* b,
 
   _stats[t].timeFullGeoCheckAreaArea += TOOK(ts);
   _stats[t].fullGeoChecksAreaArea++;
-  return res;
+  return {res, 2, 2};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Area* b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Line* a, const Area* b,
+                                             size_t t) const {
   _stats[t].totalComps++;
   if (_cfg.useBoxIds) {
     auto ts = TIME();
@@ -623,10 +623,11 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Area* b,
 
     // all boxes of a are fully contained in b, we intersect and we are
     // contained
-    if (r.first == a->boxIds.front().first) return util::geo::M1FF0FF212;
+    if (r.first == a->boxIds.front().first)
+      return {util::geo::M1FF0FF212, 1, 2};
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF1FF0212;
+    if (r.first + r.second == 0) return {util::geo::MFF1FF0212, 1, 2};
 
     // at least one box is fully contained, so we intersect
     // but the number of fully and partially contained boxes is smaller
@@ -636,7 +637,7 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Area* b,
         r.first > 0) {
       // this is an incomplete matrix by design, specified to return true
       // for only intersects() and crosses1vs2()
-      return util::geo::M1F1FFFFF2;
+      return {util::geo::M1F1FFFFF2, 1, 2};
     }
   }
 
@@ -645,17 +646,17 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Area* b,
   _stats[t].timeFullGeoCheckAreaLine += TOOK(ts);
   _stats[t].fullGeoChecksAreaLine++;
 
-  return res;
+  return {res, 1, 2};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Line* b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const Line* a, const Line* b,
+                                             size_t t) const {
   _stats[t].totalComps++;
   // cheap equivalence check
   if (a == b || a->geom == b->geom) {
     // equivalent!
-    return util::geo::M1FFF0FFF2;
+    return {util::geo::M1FFF0FFF2, 1, 1};
   }
 
   if (_cfg.useBoxIds) {
@@ -664,7 +665,7 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Line* b,
     _stats[t].timeBoxIdIsectLineLine += TOOK(ts);
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF1FF0102;
+    if (r.first + r.second == 0) return {util::geo::MFF1FF0102, 1, 1};
   }
 
   auto ts = TIME();
@@ -672,12 +673,12 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const Line* a, const Line* b,
   _stats[t].timeFullGeoCheckLineLine += TOOK(ts);
   _stats[t].fullGeoChecksLineLine++;
 
-  return res;
+  return {res, 1, 1};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
-                                          const Area* b, size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
+                                             const Area* b, size_t t) const {
   _stats[t].totalComps++;
   if (_cfg.useBoxIds) {
     auto ts = TIME();
@@ -686,23 +687,23 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
 
     // all boxes of a are fully contained in b, we intersect and we are
     // contained
-    if (r.first == 1) return util::geo::M1FF0FF212;
+    if (r.first == 1) return {util::geo::M1FF0FF212, 1, 2};
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF1FF0212;
+    if (r.first + r.second == 0) return {util::geo::MFF1FF0212, 1, 2};
   }
 
   auto ts = TIME();
   auto res = DE9IM(I32XSortedLine(a), b->geom);
   _stats[t].timeFullGeoCheckAreaLine += TOOK(ts);
   _stats[t].fullGeoChecksAreaLine++;
-  return res;
+  return {res, 1, 2};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
-                                          const LineSegment<int32_t>& b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
+                                             const LineSegment<int32_t>& b,
+                                             size_t t) const {
   _stats[t].totalComps++;
   auto ts = TIME();
 
@@ -756,13 +757,15 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
   _stats[t].timeFullGeoCheckLineLine += TOOK(ts);
   _stats[t].fullGeoChecksLineLine++;
 
-  return (ii << 0) | (ib << 2) | (ie << 4) | (bi << 6) | (bb << 8) |
-         (be << 10) | (ei << 12) | (eb << 14);
+  return {
+      util::geo::DE9IMatrix((ii << 0) | (ib << 2) | (ie << 4) | (bi << 6) |
+                            (bb << 8) | (be << 10) | (ei << 12) | (eb << 14)),
+      1, 1};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
-                                          const Line* b, size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
+                                             const Line* b, size_t t) const {
   _stats[t].totalComps++;
   if (_cfg.useBoxIds) {
     auto ts = TIME();
@@ -770,19 +773,19 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const LineSegment<int32_t>& a,
     _stats[t].timeBoxIdIsectLineLine += TOOK(ts);
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF1FF0102;
+    if (r.first + r.second == 0) return {util::geo::MFF1FF0102, 1, 1};
   }
 
   auto ts = TIME();
   auto res = DE9IM(I32XSortedLine(a), b->geom);
   _stats[t].timeFullGeoCheckLineLine += TOOK(ts);
   _stats[t].fullGeoChecksLineLine++;
-  return res;
+  return {res, 1, 1};
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a, const Line* b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const I32Point& a, const Line* b,
+                                             size_t t) const {
   _stats[t].totalComps++;
   if (_cfg.useBoxIds) {
     auto ts = TIME();
@@ -790,7 +793,7 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a, const Line* b,
     _stats[t].timeBoxIdIsectLinePoint += TOOK(ts);
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF0FFF102;
+    if (r.first + r.second == 0) return {util::geo::MFF0FFF102, 0, 1};
   }
 
   auto ts = TIME();
@@ -798,13 +801,12 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a, const Line* b,
   _stats[t].timeFullGeoCheckLinePoint += TOOK(ts);
   _stats[t].fullGeoChecksLinePoint++;
 
-  return res;
+  return {res, 0, 1};
 }
 
 // ____________________________________________________________________________
 void Sweeper::writeRel(size_t t, const std::string& a, bool aSide,
-                       const std::string& b, bool bSide,
-                       const uint64_t pred) {
+                       const std::string& b, bool bSide, const uint64_t pred) {
   if (!_cfg.writeRelCb) return;
 
   auto ts = TIME();
@@ -820,7 +822,7 @@ void Sweeper::writeRel(size_t t, const std::string& a, bool aSide,
 // ____________________________________________________________________________
 void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
                          GeomOrigin aOrig, const std::string& b, size_t bSub,
-                         GeomOrigin bOrig, util::geo::DE9IMatrix de9im,
+                         GeomOrigin bOrig, util::geo::DE9IMatrixDim de9im,
                          bool expandB, bool selfExp) {
   selfExp = selfExp || (sameGeom(a, aOrig.side, b, bOrig.side) && aSub == bSub);
 
@@ -854,13 +856,12 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
     } else {
       if (_cfg.de9imFilter.matches(de9im)) {
         _relStats[t].de9im++;
-        writeRel(t, a, aOrig.side, b, bOrig.side,
-                 de9im.getMatrix());
+        writeRel(t, a, aOrig.side, b, bOrig.side, de9im.getMatrixDim());
       }
       if (_cfg.de9imFilter.matches(de9im.transpose())) {
         _relStats[t].de9im++;
         writeRel(t, b, bOrig.side, a, aOrig.side,
-                 de9im.transpose().getMatrix());
+                 de9im.transpose().getMatrixDim());
       }
     }
   }
@@ -974,11 +975,14 @@ void Sweeper::selfCheck(const std::string& a, size_t subId, GeomOrigin origin,
     writeDist(t, a, subId, origin, a, subId, origin, 0);
   } else {
     if (type == SELF_CHECK_LINE)
-      writeDE9IM(t, a, subId, origin, a, subId, origin, util::geo::M1FFF0FFF2);
+      writeDE9IM(t, a, subId, origin, a, subId, origin,
+                 {util::geo::M1FFF0FFF2, 1, 1});
     else if (type == SELF_CHECK_AREA)
-      writeDE9IM(t, a, subId, origin, a, subId, origin, util::geo::M2FFF1FFF2);
+      writeDE9IM(t, a, subId, origin, a, subId, origin,
+                 {util::geo::M2FFF1FFF2, 2, 2});
     else if (type == SELF_CHECK_POINT)
-      writeDE9IM(t, a, subId, origin, a, subId, origin, util::geo::M0FFFFFFF2);
+      writeDE9IM(t, a, subId, origin, a, subId, origin,
+                 {util::geo::M0FFFFFFF2, 0, 0});
     else {
       // LOG(WARN)
       // << "Input reference geometries not supported with DE-9IM computation";
@@ -1018,7 +1022,7 @@ void Sweeper::doDE9IMCheck(const JobVal cur, const JobVal sv, size_t t) {
         return;  // no self-checks in multigeometries
 
       writeDE9IM(t, a->id, a->subId, cur.origin(), b->id, b->subId, sv.origin(),
-                 de9im);
+                 {de9im, 0, 0});
     }
   } else if (isPoint(cur.getType()) && isArea(sv.getType())) {
     auto p = cur.point;
@@ -1701,10 +1705,10 @@ double Sweeper::euclideanDist(const I32Point& p1, const I32Point& p2, double) {
 
 // _____________________________________________________________________________
 double Sweeper::meterDist(const I32Point& p1, const I32Point& p2, double) {
-  return util::geo::haversineWebMerc(
-      DPoint{(p1.getX() * 1.0) / (PREC * 1.0), (p1.getY() * 1.0) / (PREC * 1.0)},
-      DPoint{(p2.getX() * 1.0) / (PREC * 1.0),
-             (p2.getY() * 1.0) / (PREC * 1.0)});
+  return util::geo::haversineWebMerc(DPoint{(p1.getX() * 1.0) / (PREC * 1.0),
+                                            (p1.getY() * 1.0) / (PREC * 1.0)},
+                                     DPoint{(p2.getX() * 1.0) / (PREC * 1.0),
+                                            (p2.getY() * 1.0) / (PREC * 1.0)});
 }
 
 // _____________________________________________________________________________
@@ -1770,8 +1774,8 @@ double Sweeper::distCheck(const I32Point& a, const Point* aMeta, const Area* b,
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a, const Area* b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const I32Point& a, const Area* b,
+                                             size_t t) const {
   _stats[t].totalComps++;
   if (_cfg.useBoxIds) {
     auto ts = TIME();
@@ -1779,10 +1783,10 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a, const Area* b,
     _stats[t].timeBoxIdIsectAreaPoint += TOOK(ts);
 
     // all boxes of a are fully contained in b, we are contained
-    if (r.first) return util::geo::M0FFFFF212;
+    if (r.first) return {util::geo::M0FFFFF212, 0, 2};
 
     // no box shared, we cannot contain or intersect
-    if (r.first + r.second == 0) return util::geo::MFF0FFF212;
+    if (r.first + r.second == 0) return {util::geo::MFF0FFF212, 0, 2};
   }
 
   auto ts = TIME();
@@ -1790,7 +1794,7 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a, const Area* b,
   _stats[t].timeFullGeoCheckAreaPoint += TOOK(ts);
   _stats[t].fullGeoChecksAreaPoint++;
 
-  return res;
+  return {res, 0, 2};
 }
 
 // _____________________________________________________________________________
@@ -1848,16 +1852,16 @@ double Sweeper::distCheck(const I32Point& a, const Point* aMeta, const Line* b,
 }
 
 // _____________________________________________________________________________
-util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a,
-                                          const LineSegment<int32_t>& b,
-                                          size_t t) const {
+util::geo::DE9IMatrixDim Sweeper::DE9IMCheck(const I32Point& a,
+                                             const LineSegment<int32_t>& b,
+                                             size_t t) const {
   _stats[t].totalComps++;
   auto ts = TIME();
   auto res = util::geo::DE9IM(a, util::geo::XSortedLine<int32_t>(b));
   _stats[t].timeFullGeoCheckLinePoint += TOOK(ts);
   _stats[t].fullGeoChecksLinePoint++;
 
-  return res;
+  return {res, 0, 1};
 }
 
 // _____________________________________________________________________________

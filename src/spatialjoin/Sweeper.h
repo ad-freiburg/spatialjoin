@@ -228,26 +228,26 @@ class Sweeper {
                          const std::string& idB, size_t bSub, GeomOrigin bOrig,
                          const util::geo::I32Point& leftBPoint, size_t t);
 
-  util::geo::DE9IMatrix DE9IMCheck(const util::geo::I32Point& a, const Area* b,
-                                   size_t t) const;
-  util::geo::DE9IMatrix DE9IMCheck(const util::geo::I32Point& a, const Line* b,
-                                   size_t t) const;
-  util::geo::DE9IMatrix DE9IMCheck(const util::geo::I32Point& a,
-                                   const util::geo::LineSegment<int32_t>& b,
-                                   size_t t) const;
-  util::geo::DE9IMatrix DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
-                                   const util::geo::LineSegment<int32_t>& b,
-                                   size_t t) const;
-  util::geo::DE9IMatrix DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
-                                   const Line* b, size_t t) const;
-  util::geo::DE9IMatrix DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
-                                   const Area* b, size_t t) const;
-  util::geo::DE9IMatrix DE9IMCheck(const Line* a, const Line* b,
-                                   size_t t) const;
-  util::geo::DE9IMatrix DE9IMCheck(const Area* a, const Area* b,
-                                   size_t t) const;
-  util::geo::DE9IMatrix DE9IMCheck(const Line* a, const Area* b,
-                                   size_t t) const;
+  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::I32Point& a,
+                                      const Area* b, size_t t) const;
+  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::I32Point& a,
+                                      const Line* b, size_t t) const;
+  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::I32Point& a,
+                                      const util::geo::LineSegment<int32_t>& b,
+                                      size_t t) const;
+  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
+                                      const util::geo::LineSegment<int32_t>& b,
+                                      size_t t) const;
+  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
+                                      const Line* b, size_t t) const;
+  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
+                                      const Area* b, size_t t) const;
+  util::geo::DE9IMatrixDim DE9IMCheck(const Line* a, const Line* b,
+                                      size_t t) const;
+  util::geo::DE9IMatrixDim DE9IMCheck(const Area* a, const Area* b,
+                                      size_t t) const;
+  util::geo::DE9IMatrixDim DE9IMCheck(const Line* a, const Area* b,
+                                      size_t t) const;
 
   static std::pair<double, double> getMinMaxLocalScaleFactors(
       const util::geo::I32Box& boxA, const util::geo::I32Box& boxB,
@@ -260,7 +260,7 @@ class Sweeper {
                 const std::string& b, bool bSide, const uint64_t pred);
   void writeDE9IM(size_t t, const std::string& a, size_t aSub, GeomOrigin aOrig,
                   const std::string& b, size_t bSub, GeomOrigin bOrig,
-                  util::geo::DE9IMatrix de9im, bool expandB = true,
+                  util::geo::DE9IMatrixDim de9im, bool expandB = true,
                   bool selfExp = false);
   void writeDist(size_t t, const std::string& a, size_t aSub, GeomOrigin aOrig,
                  const std::string& b, size_t bSub, GeomOrigin bOrig,
@@ -340,8 +340,8 @@ class Sweeper {
 
   std::vector<std::unordered_map<std::string, std::map<std::string, double>>>
       _subDistance[2];
-  std::vector<std::unordered_map<std::string,
-                                 std::map<std::string, util::geo::DE9IMatrix>>>
+  std::vector<std::unordered_map<
+      std::string, std::map<std::string, util::geo::DE9IMatrixDim>>>
       _subDE9IM[2];
   std::vector<
       std::unordered_map<std::string, std::map<std::string, std::set<size_t>>>>
