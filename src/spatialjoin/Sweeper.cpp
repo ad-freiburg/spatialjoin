@@ -872,7 +872,15 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
   if (!sameGeom(a, aOrig.side, b, bOrig.side) &&
       !(selfExp &&
         (b < a || (sameGeom(a, aOrig.side, b, bOrig.side) && bSub < aSub)))) {
-    if ((bSub > 0 || aSub > 0)) {
+
+    // only multitrack if we have a multi geom involved
+    bool noMultiTrack = aSub == 0 && bSub == 0;
+
+    // TODO: if we knew whether a multi geom has no intersecting members, we could
+    // use a straightforward optimization here: as soon as a non-mult geom is
+    // fully covered by a member of the other side, the DE9IM matrix is finished
+
+    if (!noMultiTrack) {
       std::unique_lock<std::mutex> lock(_mutsDE9IM[t]);
       if (bSub > 0) {
         auto& m = _subDE9IM[bOrig.side][t][b];
