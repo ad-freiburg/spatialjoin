@@ -13,6 +13,7 @@
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
+#include <vector>
 
 #include "GeometryCache.h"
 #include "GeometryStore.h"
@@ -125,9 +126,14 @@ typedef std::priority_queue<MultiEventPos, std::vector<MultiEventPos>,
     MultiEventQueue;
 
 struct SubDE9IM {
+  std::string partner;
   util::geo::DE9IMatrixDim m;
-  std::set<size_t> subsA[3], subsB[3];
-  std::set<size_t> coveredA, coveredB;
+  uint32_t sub, partnerSub;
+
+  bool operator<(const SubDE9IM& b) const {
+    int c = partner.compare(b.partner);
+    return c < 0 || (c == 0 && sub < b.sub);
+  }
 };
 
 class Sweeper {
@@ -329,7 +335,7 @@ class Sweeper {
 
   std::vector<std::unordered_map<std::string, std::map<std::string, double>>>
       _subDistance[2];
-  std::vector<std::unordered_map<std::string, std::map<std::string, SubDE9IM>>>
+  std::vector<std::unordered_map<std::string, std::vector<SubDE9IM>>>
       _subDE9IM[2];
 
   // multi geometries whose OUT event has been processed, with their side

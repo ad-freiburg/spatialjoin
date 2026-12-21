@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <thread>
 
@@ -110,10 +111,10 @@ std::vector<sj::BoxVal> Sweeper::multiIn(const BoxVal& multiIn, bool side) {
 // _____________________________________________________________________________
 void Sweeper::multiOut(size_t tOut, const std::string& gidA,
                        GeomOrigin originA) {
-  const bool sideA = originA.side;
+  bool sideA = originA.side;
 
   // all partners are on the other side
-  const bool sideB = otherSide(sideA);
+  bool sideB = otherSide(sideA);
 
   // collect dist, if requested
   if (_cfg.withinDist >= 0) {
@@ -162,11 +163,11 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
     return;
   }
 
-  // collect DE9IM, if requested
-  std::map<std::string, SubDE9IM> subDE9IM;
+  // collect DE9IM
+  std::vector<SubDE9IM> subDE9IM;
 
   for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-    std::map<std::string, SubDE9IM> cur;
+    std::vector<SubDE9IM> cur;
     {
       std::unique_lock<std::mutex> lock(_mutsDE9IM[t]);
       auto i = _subDE9IM[sideA][t].find(gidA);
@@ -178,54 +179,82 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
       _subDE9IM[sideA][t].erase(i);
     }
 
-    if (subDE9IM.empty()) {
-      subDE9IM.swap(cur);
-      continue;
-    }
-
-    // aggregate over the parts of gidA, see writeDE9IM()
-    auto it = subDE9IM.begin();
-    for (const auto& a : cur) {
-      while (it != subDE9IM.end() && it->first < a.first) it++;
-      if (it != subDE9IM.end() && it->first == a.first) {
-        if (isMulti(a.first, sideB)) {
-          it->second.m.elementwiseMax(a.second.m);
-        } else {
-          it->second.m.uniteRowGeoms(a.second.m);
-        }
-
-        // for each dimension!
-        for (size_t d = 0; d < 3; d++) {
-          const auto& subs = a.second;
-          it->second.subsA[d].insert(subs.subsA[d].begin(),
-                                     subs.subsA[d].end());
-          it->second.subsB[d].insert(subs.subsB[d].begin(),
-                                     subs.subsB[d].end());
-        }
-        it->second.coveredA.insert(a.second.coveredA.begin(),
-                                   a.second.coveredA.end());
-        it->second.coveredB.insert(a.second.coveredB.begin(),
-                                   a.second.coveredB.end());
-      } else {
-        it = subDE9IM.emplace_hint(it, a.first, a.second);
-      }
-    }
+    subDE9IM.insert(subDE9IM.end(), std::make_move_iterator(cur.begin()),
+                    std::make_move_iterator(cur.end()));
   }
 
-  // the subs sizes of a, per dim
-  const auto dimsA = subDims(gidA, sideA);
+  // group the members by partner, and by member within each group
+  std::sort(subDE9IM.begin(), subDE9IM.end());
 
-  for (auto& a : subDE9IM) {
+  // the subs sizes of a, per dim
+  auto dimsA = subDims(gidA, sideA);
+
+  // the end of the current block
+  size_t j = 0;
+
+  for (size_t i = 0; i < subDE9IM.size(); i = j) {
+    // this is the current aggregation partner of this block
+    const auto& partner = subDE9IM[i].partner;
+    bool partnerMulti = isMulti(partner, sideB);
+
+    // continue to end of this block
+    while (j < subDE9IM.size() && subDE9IM[j].partner == partner) j++;
+
     // avoid double writing of de9im matrix
-    if (isMulti(a.first, sideB) &&
-        std::make_pair(sideB, a.first) < std::make_pair(sideA, gidA))
+    if (partnerMulti &&
+        std::make_pair(sideB, partner) < std::make_pair(sideA, gidA))
       continue;
 
-    auto& de9im = a.second.m;
+    // aggregate over the members
+    auto de9im = subDE9IM[i].m;
 
-    // the subs sizes of a, per dim
-    const auto dimsB = isMulti(a.first, sideB) ? subDims(a.first, sideB)
-                                               : std::array<size_t, 3>{};
+    // the distinct members seen per dim
+    std::array<size_t, 3> numA{};
+    std::array<size_t, 3> numB{};
+
+    // members covered by the other side
+    size_t coveredA = 0;
+    size_t coveredB = 0;
+
+    uint32_t lastCovered = 0;
+
+    for (size_t k = i; k < j; k++) {
+      const auto& s = subDE9IM[k];
+      if (partnerMulti) {
+        de9im.elementwiseMax(s.m);
+      } else {
+        de9im.uniteRowGeoms(s.m);
+      }
+      // note: the block is sorted by sub, so this is enough for uniquenes
+      if (k == i || s.sub != subDE9IM[k - 1].sub) numA[s.m.getDimLeft()]++;
+
+      if (s.m.covered() && s.sub != lastCovered) {
+        coveredA++;
+        lastCovered = s.sub;
+      }
+    }
+
+    // the same for the members of the partner
+    if (partnerMulti) {
+      std::sort(subDE9IM.begin() + i, subDE9IM.begin() + j,
+                [](const SubDE9IM& a, const SubDE9IM& b) {
+                  return a.partnerSub < b.partnerSub;
+                });
+      lastCovered = 0;
+      for (size_t k = i; k < j; k++) {
+        const auto& s = subDE9IM[k];
+        if (k == i || s.partnerSub != subDE9IM[k - 1].partnerSub)
+          numB[s.m.getDimRight()]++;
+        if (s.m.covers() && s.partnerSub != lastCovered) {
+          coveredB++;
+          lastCovered = s.partnerSub;
+        }
+      }
+    }
+
+    // the subs sizes of the partner, per dim
+    const auto dimsB = partnerMulti ? subDims(partner, sideB)
+                                    : std::array<size_t, 3>{};
 
     for (uint8_t d = 0; d < 3; d++) {
       util::geo::DE9IMatrix corrA, corrB;
@@ -239,28 +268,31 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
       corrB.EB(d);
 
       // merge the correction matrices in
-      if (dimsA[d] > a.second.subsA[d].size())
+      if (dimsA[d] > numA[d])
         de9im.elementwiseMax({corrA, d, 0});
-      if (dimsB[d] > a.second.subsB[d].size())
+      if (dimsB[d] > numB[d])
         de9im.elementwiseMax({corrB, 0, d});
     }
 
-    if (a.second.coveredA.size() == dimsA[0] + dimsA[1] + dimsA[2]) {
+    // coveredA
+    if (coveredA == dimsA[0] + dimsA[1] + dimsA[2]) {
       de9im.IE(util::geo::F);
       de9im.BE(util::geo::F);
     }
-    if (a.second.coveredB.size() > 0 &&
-        a.second.coveredB.size() == dimsB[0] + dimsB[1] + dimsB[2]) {
+
+    // coveredB
+    if (coveredB > 0 && coveredB == dimsB[0] + dimsB[1] + dimsB[2]) {
       de9im.EI(util::geo::F);
       de9im.EB(util::geo::F);
     }
 
     if (_cfg.de9imFilter.matches(de9im)) {
-      writeRel(tOut, gidA, sideA, a.first, sideB, de9im.getMatrixDim());
+      writeRel(tOut, gidA, sideA, partner, sideB, de9im.getMatrixDim());
       countRel(tOut, de9im);
     }
+
     if (_cfg.de9imFilter.matches(de9im.transpose())) {
-      writeRel(tOut, a.first, sideB, gidA, sideA,
+      writeRel(tOut, partner, sideB, gidA, sideA,
                de9im.transpose().getMatrixDim());
       countRel(tOut, de9im.transpose());
     }
@@ -306,7 +338,8 @@ RelStats Sweeper::sweep(const SweepEventList* eventsA,
   _curX.assign(_cfg.numThreads, {});
   for (size_t side = 0; side < 2; side++) {
     _subDistance[side].assign(_cfg.numThreads + 1, {});
-    _subDE9IM[side].assign(_cfg.numThreads + 1, {});
+    _subDE9IM[side].clear();
+    _subDE9IM[side].resize(_cfg.numThreads + 1);
   }
 
   _mutsDistance = std::vector<std::mutex>(_cfg.numThreads + 1);
@@ -882,39 +915,16 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
 
     if (!noMultiTrack) {
       std::unique_lock<std::mutex> lock(_mutsDE9IM[t]);
+      // just collect the members, they are aggregated in multiOut()
       if (bSub > 0) {
-        auto& m = _subDE9IM[bOrig.side][t][b];
-        auto i = m.lower_bound(a);
-        if (i == m.end() || i->first != a) {
-          i = m.emplace_hint(i, a, SubDE9IM{de9im.transpose(), {}, {}, {}, {}});
-        } else if (aSub > 0) {
-          i->second.m.elementwiseMax(de9im.transpose());
-        } else {
-          i->second.m.uniteRowGeoms(de9im.transpose());
-        }
-
-        // for both sides, track which members we have seen
-        i->second.subsA[de9im.getDimRight()].insert(bSub);
-        i->second.subsB[de9im.getDimLeft()].insert(aSub);
-        if (aSub > 0 && de9im.covers()) i->second.coveredA.insert(bSub);
-        if (aSub > 0 && de9im.covered()) i->second.coveredB.insert(aSub);
+        _subDE9IM[bOrig.side][t][b].push_back(
+            {a, de9im.transpose(), static_cast<uint32_t>(bSub),
+             static_cast<uint32_t>(aSub)});
       }
       if (aSub > 0) {
-        auto& m = _subDE9IM[aOrig.side][t][a];
-        auto i = m.lower_bound(b);
-        if (i == m.end() || i->first != b) {
-          i = m.emplace_hint(i, b, SubDE9IM{de9im, {}, {}, {}, {}});
-        } else if (bSub > 0) {
-          i->second.m.elementwiseMax(de9im);
-        } else {
-          i->second.m.uniteRowGeoms(de9im);
-        }
-
-        // for both sides, track which members we have seen
-        i->second.subsA[de9im.getDimLeft()].insert(aSub);
-        i->second.subsB[de9im.getDimRight()].insert(bSub);
-        if (bSub > 0 && de9im.covered()) i->second.coveredA.insert(aSub);
-        if (bSub > 0 && de9im.covers()) i->second.coveredB.insert(bSub);
+        _subDE9IM[aOrig.side][t][a].push_back(
+            {b, de9im, static_cast<uint32_t>(aSub),
+             static_cast<uint32_t>(bSub)});
       }
     } else {
       if (_cfg.de9imFilter.matches(de9im)) {
