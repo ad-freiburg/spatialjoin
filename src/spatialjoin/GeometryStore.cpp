@@ -1893,6 +1893,8 @@ void GeometryStore::addMulti(WriteBatch&& members, const I32Box& box,
                              bool notSelfIntersecting) const {
   if (members.size() == 0) return;
 
+  notSelfIntersecting = notSelfIntersecting && members.size() > 1;
+
   batch.multiGeoms.push_back(
       {gid, 0, box, std::move(members), notSelfIntersecting});
 }
