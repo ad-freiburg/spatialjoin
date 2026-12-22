@@ -44,7 +44,12 @@ struct MultiGeom {
 
   // the sweep events (IN and OUT) of all members (sorted)
   std::vector<BoxVal> events;
+
+  // if two members intersect (currently false means DONT KNOW)
+  bool notSelfIntersecting = false;
 };
+
+const static uint8_t MULTI_NOT_SELF_INTERSECTING = 1;
 
 struct SimpleArea {
   // id
@@ -338,6 +343,7 @@ struct MultiWriteCand {
   // the (padded) bounding box of all members
   util::geo::I32Box bbox;
   WriteBatch members;
+  bool notSelfIntersecting;
 };
 
 inline size_t WriteBatch::size() const {
@@ -418,7 +424,8 @@ class GeometryStore {
                         const std::string& gid, WriteBatch& batch) const;
 
   void addMulti(WriteBatch&& members, const util::geo::I32Box& box,
-                const std::string& gid, WriteBatch& batch) const;
+                const std::string& gid, WriteBatch& batch,
+                bool notSelfIntersecting = false) const;
 
   void addBatch(WriteBatch& cands, size_t t, const PreparedGeomMetaCb& metaCb);
 

@@ -146,6 +146,12 @@ std::pair<size_t, sj::MultiGeom> sj::TypedGeometryStore<sj::MultiGeom>::decode(
   // sweep events
   estSize += readBoxVals(str, ret.events);
 
+  if (str.remaining()) {
+    uint8_t flags = 0;
+    str.read(reinterpret_cast<char*>(&flags), sizeof(uint8_t));
+    ret.notSelfIntersecting = flags & MULTI_NOT_SELF_INTERSECTING;
+  }
+
   return {estSize, std::move(ret)};
 }
 
@@ -303,6 +309,11 @@ size_t sj::TypedGeometryStore<sj::MultiGeom>::writeTo(const sj::MultiGeom& val,
         std::to_string(std::numeric_limits<uint32_t>::max()) + " sweep events");
   }
   ret += writeBoxVals(val.events, str);
+
+  // flags
+  uint8_t flags = val.notSelfIntersecting ? MULTI_NOT_SELF_INTERSECTING : 0;
+  str.write(reinterpret_cast<const char*>(&flags), sizeof(uint8_t));
+  ret += sizeof(uint8_t);
 
   return ret;
 }
@@ -1493,7 +1504,10 @@ I32Box GeometryStore::add(const I32MultiPolygon& a, const std::string& gid,
 
   WriteBatch members;
   auto box = add(a, gid, 1, members);
-  addMulti(std::move(members), box, gid, batch);
+
+  // we assume (for now) that multipolygons are valid and do not self-
+  // intersect
+  addMulti(std::move(members), box, gid, batch, true);
   return box;
 }
 
@@ -1875,10 +1889,12 @@ I32Box GeometryStore::add(const I32Point& point, const std::string& gid,
 
 // _____________________________________________________________________________
 void GeometryStore::addMulti(WriteBatch&& members, const I32Box& box,
-                             const std::string& gid, WriteBatch& batch) const {
+                             const std::string& gid, WriteBatch& batch,
+                             bool notSelfIntersecting) const {
   if (members.size() == 0) return;
 
-  batch.multiGeoms.push_back({gid, 0, box, std::move(members)});
+  batch.multiGeoms.push_back(
+      {gid, 0, box, std::move(members), notSelfIntersecting});
 }
 
 // _____________________________________________________________________________
@@ -1992,7 +2008,7 @@ void GeometryStore::addBatch(WriteBatch& cands, size_t t,
   multiGeoms.reserve(cands.multiGeoms.size());
 
   for (const auto& multi : cands.multiGeoms) {
-    MultiGeom multiGeom{multi.gid, {}};
+    MultiGeom multiGeom{multi.gid, {}, multi.notSelfIntersecting};
     multiGeom.events.reserve(2 * multi.members.size());
 
     for (const auto* members :

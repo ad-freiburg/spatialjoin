@@ -27,16 +27,23 @@ namespace sj {
 const static size_t PREFETCH_WINDOW = 128;
 
 struct SweepVal {
-  SweepVal(size_t id) : id(id), side(false), storeId(0) {}
+  SweepVal(size_t id)
+      : id(id), side(false), storeId(0), nonSelfIsectMultiMember(false) {}
   SweepVal(size_t id, util::geo::I32Box b45, util::geo::I32Point point,
-           util::geo::I32Point point2, bool side, uint8_t storeId)
+           util::geo::I32Point point2, bool side, uint8_t storeId,
+           bool nonSelfIsectMultiMember)
       : id(id),
         b45(b45),
         point(point),
         point2(point2),
         side(side),
-        storeId(storeId) {}
-  SweepVal() : id(typedId(0, POLYGON)), side(false), storeId(0) {}
+        storeId(storeId),
+        nonSelfIsectMultiMember(nonSelfIsectMultiMember) {}
+  SweepVal()
+      : id(typedId(0, POLYGON)),
+        side(false),
+        storeId(0),
+        nonSelfIsectMultiMember(false) {}
   size_t id;  // typed ID, see typedId()
   util::geo::I32Box b45;
   util::geo::I32Point point, point2;
@@ -44,6 +51,7 @@ struct SweepVal {
   bool side;
   // the store the geometry is stored in, see GeometryCache::addStore()
   uint8_t storeId;
+  bool nonSelfIsectMultiMember;
 
   size_t getId() const { return untypedId(id); }
   GeomType getType() const { return idType(id); }
@@ -53,6 +61,7 @@ struct SweepVal {
 struct GeomOrigin {
   bool side;
   uint8_t storeId;
+  bool nonSelfIsectMultiMember;
 };
 
 struct JobVal {
@@ -61,26 +70,34 @@ struct JobVal {
   int32_t val;
   bool side;
   uint8_t storeId;
+  bool nonSelfIsectMultiMember;
 
-  JobVal() : id(typedId(0, POLYGON)), val(0), side(false), storeId(0) {}
+  JobVal()
+      : id(typedId(0, POLYGON)),
+        val(0),
+        side(false),
+        storeId(0),
+        nonSelfIsectMultiMember(false) {}
   JobVal(const BoxVal& bv, bool side)
       : id(bv.id()),
         point(bv.point()),
         point2(bv.otherPoint()),
         val(bv.val()),
         side(side),
-        storeId(bv.storeId()){};
+        storeId(bv.storeId()),
+        nonSelfIsectMultiMember(bv.nonSelfIsectMultiMember()){};
   JobVal(const SweepVal& sv)
       : id(sv.id),
         point(sv.point),
         point2(sv.point2),
         val(0),
         side(sv.side),
-        storeId(sv.storeId){};
+        storeId(sv.storeId),
+        nonSelfIsectMultiMember(sv.nonSelfIsectMultiMember){};
 
   size_t getId() const { return untypedId(id); }
   GeomType getType() const { return idType(id); }
-  GeomOrigin origin() const { return {side, storeId}; }
+  GeomOrigin origin() const { return {side, storeId, nonSelfIsectMultiMember}; }
 };
 
 inline bool operator==(const JobVal& a, const JobVal& b) {

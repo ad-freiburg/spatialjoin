@@ -96,6 +96,7 @@ std::vector<sj::BoxVal> Sweeper::multiIn(const BoxVal& multiIn, bool side) {
 
   for (auto& event : multi.events) {
     event.setStoreId(multiIn.storeId());
+    event.setNonSelfIsectMultiMember(multi.notSelfIntersecting);
     padSweepEvent(&event, _cfg);
   }
 
@@ -461,7 +462,8 @@ RelStats Sweeper::sweep(const SweepEventList* eventsA,
         // IN event
         actives[curSide].insert({cur->loY(), cur->upY()},
                                 {cur->id(), cur->b45(), cur->point(),
-                                 cur->otherPoint(), curSide, cur->storeId()});
+                                 cur->otherPoint(), curSide, cur->storeId(),
+                                 cur->nonSelfIsectMultiMember()});
 
         if (jj % 500000 == 0) {
           auto lon =
@@ -483,7 +485,9 @@ RelStats Sweeper::sweep(const SweepEventList* eventsA,
               std::to_string(actives[0].size() + actives[1].size()) +
               ", |JQ|=" + std::to_string(_jobs.size()) + " (x" +
               std::to_string(batchSize) +
-              "), |A_mult|=" + std::to_string(_finishedMultis.size()) +
+              "), |A_mult|=" +
+              std::to_string(_openMultiIDs[0].size() +
+                             _openMultiIDs[1].size()) +
               ", |C|=" + std::to_string(cacheSize.first) + " (" +
               util::readableSize(cacheSize.second) + ")");
           t = TIME();
@@ -910,9 +914,27 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
     // only multitrack if we have a multi geom involved
     bool noMultiTrack = aSub == 0 && bSub == 0;
 
-    // TODO: if we knew whether a multi geom has no intersecting members, we could
-    // use a straightforward optimization here: as soon as a non-mult geom is
-    // fully covered by a member of the other side, the DE9IM matrix is finished
+    // check whether in one direction, we have a non-multi geom
+    // which is compeltely in the interior of a non-self-intersecting
+    // multi geometry, then we can skip the expensive tracking
+    auto de9imCor = de9im;
+    if (aOrig.nsiMember && bSub == 0 && de9im.covers() &&
+                   !de9im.BI() && !de9im.BB()) {
+      util::geo::DE9IMatrix corr;
+      uint8_t d = de9imCor.getDimLeft();
+      corr.IE(d + 1);
+      corr.BE(d);
+      de9imCor.elementwiseMax({corr, d, 0});
+      noMultiTrack = true;
+    } else if (bOrig.nsiMember && aSub == 0 && de9im.covered() &&
+                   !de9im.IB() && !de9im.BB()) {
+      util::geo::DE9IMatrix corr;
+      uint8_t d = de9imCor.getDimRight();
+      corr.EI(d + 1);
+      corr.EB(d);
+      de9imCor.elementwiseMax({corr, 0, d});
+      noMultiTrack = true;
+    }
 
     if (!noMultiTrack) {
       std::unique_lock<std::mutex> lock(_mutsDE9IM[t]);
@@ -928,14 +950,14 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
              static_cast<uint32_t>(bSub)});
       }
     } else {
-      if (_cfg.de9imFilter.matches(de9im)) {
-        countRel(t, de9im);
-        writeRel(t, a, aOrig.side, b, bOrig.side, de9im.getMatrixDim());
+      if (_cfg.de9imFilter.matches(de9imCor)) {
+        countRel(t, de9imCor);
+        writeRel(t, a, aOrig.side, b, bOrig.side, de9imCor.getMatrixDim());
       }
-      if (_cfg.de9imFilter.matches(de9im.transpose())) {
-        countRel(t, de9im.transpose());
+      if (_cfg.de9imFilter.matches(de9imCor.transpose())) {
+        countRel(t, de9imCor.transpose());
         writeRel(t, b, bOrig.side, a, aOrig.side,
-                 de9im.transpose().getMatrixDim());
+                 de9imCor.transpose().getMatrixDim());
       }
     }
   }
@@ -949,8 +971,8 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
 
   if (expandB && referersB) {
     for (const auto& idB : *referersB) {
-      writeDE9IM(t, a, aSub, aOrig, idB.first, idB.second, bOrig, de9im, true,
-                 selfExp);
+      writeDE9IM(t, a, aSub, aOrig, idB.first, idB.second,
+                 {bOrig.side, bOrig.storeId, false}, de9im, true, selfExp);
     }
   }
 
@@ -958,8 +980,8 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
   // otherwise pairs would be reached twice
   if (referersA) {
     for (const auto& idA : *referersA) {
-      writeDE9IM(t, idA.first, idA.second, aOrig, b, bSub, bOrig, de9im, false,
-                 selfExp);
+      writeDE9IM(t, idA.first, idA.second, {aOrig.side, aOrig.storeId, false},
+                 b, bSub, bOrig, de9im, false, selfExp);
     }
   }
 }
