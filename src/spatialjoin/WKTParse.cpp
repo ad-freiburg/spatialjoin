@@ -94,8 +94,8 @@ void WKTParser::processQueue(size_t t) {
           auto mercPoint = latLngToWebMerc(job.point);
 
           util::geo::I32Point addPoint{
-              static_cast<int>(mercPoint.getX() * PREC),
-              static_cast<int>(mercPoint.getY() * PREC)};
+              static_cast<int>(std::lround(mercPoint.getX() * PREC)),
+              static_cast<int>(std::lround(mercPoint.getY() * PREC))};
           std::string id = std::to_string(job.line);
           if (_encodeIds) id = idEnhance(id);
           addBox(_store->add(addPoint, id, w), t);
