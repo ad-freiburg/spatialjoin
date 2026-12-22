@@ -2008,7 +2008,9 @@ void GeometryStore::addBatch(WriteBatch& cands, size_t t,
   multiGeoms.reserve(cands.multiGeoms.size());
 
   for (const auto& multi : cands.multiGeoms) {
-    MultiGeom multiGeom{multi.gid, {}, multi.notSelfIntersecting};
+    MultiGeom multiGeom;
+    multiGeom.id = multi.gid;
+    multiGeom.notSelfIntersecting = multi.notSelfIntersecting;
     multiGeom.events.reserve(2 * multi.members.size());
 
     for (const auto* members :
