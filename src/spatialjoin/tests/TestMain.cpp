@@ -1499,6 +1499,18 @@ int main(int, char**) {
       TEST(res.find("$b crosses line$") == std::string::npos);
       TEST(res.find("$line crosses b$") == std::string::npos);
     }
+
+    {
+      RunStats stats;
+      auto res =
+          fullRun(TEST_DATASET_DIR "/multioverlappingmembers", cfg, &stats);
+
+      auto rels = sortedRels(res);
+      TEST(countMatches(res, "\\$a contains p\\$"), ==, 1);
+      TEST(countMatches(res, "\\$a contains l\\$"), ==, 1);
+      TEST(countMatches(res, "\\$a contains small\\$"), ==, 1);
+      TEST(countMatches(res, "\\$a covers small\\$"), ==, 1);
+    }
   }
 
   {
