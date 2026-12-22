@@ -1504,10 +1504,8 @@ I32Box GeometryStore::add(const I32MultiPolygon& a, const std::string& gid,
 
   WriteBatch members;
   auto box = add(a, gid, 1, members);
-
-  // we assume (for now) that multipolygons are valid and do not self-
-  // intersect
-  addMulti(std::move(members), box, gid, batch, true);
+  addMulti(std::move(members), box, gid, batch,
+           !util::geo::XSortedCollection<int32_t>(a).selfIntersects());
   return box;
 }
 
@@ -1521,7 +1519,8 @@ I32Box GeometryStore::add(const I32MultiLine& a, const std::string& gid,
 
   WriteBatch members;
   auto box = add(a, gid, 1, members);
-  addMulti(std::move(members), box, gid, batch);
+  addMulti(std::move(members), box, gid, batch,
+           !util::geo::XSortedCollection<int32_t>(a).selfIntersects());
   return box;
 }
 
@@ -1535,7 +1534,8 @@ I32Box GeometryStore::add(const I32MultiPoint& a, const std::string& gid,
 
   WriteBatch members;
   auto box = add(a, gid, 1, members);
-  addMulti(std::move(members), box, gid, batch);
+  addMulti(std::move(members), box, gid, batch,
+           !util::geo::XSortedCollection<int32_t>(a).selfIntersects());
   return box;
 }
 
