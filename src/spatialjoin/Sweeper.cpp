@@ -918,7 +918,7 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
     // which is compeltely in the interior of a non-self-intersecting
     // multi geometry, then we can skip the expensive tracking
     auto de9imCor = de9im;
-    if (aOrig.nsiMember && bSub == 0 && de9im.covers() &&
+    if (aOrig.nonSelfIsectMultiMember && bSub == 0 && de9im.covers() &&
                    !de9im.BI() && !de9im.BB()) {
       util::geo::DE9IMatrix corr;
       uint8_t d = de9imCor.getDimLeft();
@@ -926,7 +926,7 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
       corr.BE(d);
       de9imCor.elementwiseMax({corr, d, 0});
       noMultiTrack = true;
-    } else if (bOrig.nsiMember && aSub == 0 && de9im.covered() &&
+    } else if (bOrig.nonSelfIsectMultiMember && aSub == 0 && de9im.covered() &&
                    !de9im.IB() && !de9im.BB()) {
       util::geo::DE9IMatrix corr;
       uint8_t d = de9imCor.getDimRight();
