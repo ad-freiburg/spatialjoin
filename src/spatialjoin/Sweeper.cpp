@@ -10,6 +10,7 @@
 #include "BoxIds.h"
 #include "SweepEventList.h"
 #include "util/Misc.h"
+#include "util/String.h"
 
 using sj::GeomType;
 using sj::SubDE9IM;
@@ -474,14 +475,19 @@ RelStats Sweeper::sweep(const SweepEventList* eventsA,
 
           log(std::to_string(listEvents / 2) + " / " +
               std::to_string(numObjects) + " (" +
-              std::to_string((((1.0 * listEvents) / (1.0 * numEvents)) * 100)) +
+              util::formatFloat(
+                  (((1.0 * listEvents) / (1.0 * numEvents)) * 100), 3) +
               "%, " +
-              std::to_string((500000.0 / double(TOOK(t))) * 1000000000.0) +
+              util::formatFloat(
+                  (500000.0 / double(TOOK(t))) * 1000000000.0, 3) +
               " geoms/s, " +
-              std::to_string((checkPairs / double(TOOK(t))) * 1000000000.0) +
+              util::formatFloat(
+                  (checkPairs / double(TOOK(t))) * 1000000000.0, 3) +
               " pairs/s), avg. " +
-              std::to_string(((1.0 * totalCheckCount) / (1.0 * counts))) +
-              " checks/geom, sweepLon=" + std::to_string(lon) + "°, |A|=" +
+              util::formatFloat(
+                  ((1.0 * totalCheckCount) / (1.0 * counts)), 3) +
+              " checks/geom, sweepLon=" + util::formatFloat(lon, 3) +
+              "°, |A|=" +
               std::to_string(actives[0].size() + actives[1].size()) +
               ", |JQ|=" + std::to_string(_jobs.size()) + " (x" +
               std::to_string(batchSize) + "), |A_mult|=" +
