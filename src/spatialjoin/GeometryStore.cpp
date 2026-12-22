@@ -674,8 +674,7 @@ void sj::TypedGeometryStore<W>::flush() {
     _geomsF.close();
 
     if (!_geomsF) {
-      throw std::runtime_error("Could not write geometry store file " +
-                               _fName);
+      throw std::runtime_error("Could not write geometry store file " + _fName);
     }
   }
 
@@ -772,8 +771,7 @@ size_t sj::TypedGeometryStore<W>::readPoly(
     estSize += sizeof(double);
 
     estSize += sizeof(uint32_t);
-    estSize +=
-        readXSortedTuples(str, ret.getInners()[j].rawRing());
+    estSize += readXSortedTuples(str, ret.getInners()[j].rawRing());
     if (ret.getInners()[j].rawRing().size()) {
       ret.getInners()[j].setBoundingBox(ret.getInnerBoxes()[j]);
     }
@@ -1049,8 +1047,7 @@ size_t sj::TypedGeometryStore<W>::writeXSortedTuples(
       inEvents[t.p.getX()] = i;
     }
 
-    util::protobuf::writeVarUInt(static_cast<uint64_t>(t.p.getX() - x) << 1,
-                                 c);
+    util::protobuf::writeVarUInt(static_cast<uint64_t>(t.p.getX() - x) << 1, c);
     util::protobuf::writeVarInt(t.p.getY() - y, c);
     util::protobuf::writeVarInt(
         static_cast<int64_t>(t.other.getX()) - t.p.getX(), c);
@@ -1171,8 +1168,8 @@ size_t sj::TypedGeometryStore<W>::readBoxIds(RecordReader& str,
     // contained or only intersecting for polys)
     uint64_t head = str.readVarUInt();
     uint64_t zz = head >> 1;
-    int64_t abs = prev + (static_cast<int64_t>(zz >> 1) ^
-                          -static_cast<int64_t>(zz & 1));
+    int64_t abs =
+        prev + (static_cast<int64_t>(zz >> 1) ^ -static_cast<int64_t>(zz & 1));
 
     if (abs > std::numeric_limits<int32_t>::max() || abs < 0) {
       throw std::runtime_error("Corrupt geometry store");
@@ -1354,9 +1351,8 @@ size_t sj::TypedGeometryStore<W>::writeBoxVals(const std::vector<BoxVal>& vals,
     util::protobuf::writeVarInt(b.loY(), c);
     util::protobuf::writeVarInt(static_cast<int64_t>(b.upY()) - b.loY(), c);
 
-    util::protobuf::writeVarUInt((static_cast<uint64_t>(b.storeId()) << 1) |
-                                     b.out(),
-                                 c);
+    util::protobuf::writeVarUInt(
+        (static_cast<uint64_t>(b.storeId()) << 1) | b.out(), c);
 
     util::protobuf::writeVarInt(b.point().getX(), c);
     util::protobuf::writeVarInt(b.point().getY(), c);
@@ -1459,8 +1455,7 @@ sj::GeomType sj::TypedGeometryStore<sj::MultiGeom>::geomType() {
 
 // _____________________________________________________________________________
 template <typename G>
-bool GeometryStore::intersectsFilterBox(
-    const std::vector<G>& members) const {
+bool GeometryStore::intersectsFilterBox(const std::vector<G>& members) const {
   for (const auto& m : members) {
     if (util::geo::intersects(
             getPaddedBoundingBox(util::geo::getBoundingBox(m)), _filterBox))
@@ -1482,14 +1477,11 @@ bool GeometryStore::intersectsFilterBox(const I32Collection& col) const {
       return true;
     if (a.getType() == 2 && in(util::geo::getBoundingBox(a.getPolygon())))
       return true;
-    if (a.getType() == 3 && intersectsFilterBox(a.getMultiLine()))
-      return true;
+    if (a.getType() == 3 && intersectsFilterBox(a.getMultiLine())) return true;
     if (a.getType() == 4 && intersectsFilterBox(a.getMultiPolygon()))
       return true;
-    if (a.getType() == 5 && intersectsFilterBox(a.getCollection()))
-      return true;
-    if (a.getType() == 6 && intersectsFilterBox(a.getMultiPoint()))
-      return true;
+    if (a.getType() == 5 && intersectsFilterBox(a.getCollection())) return true;
+    if (a.getType() == 6 && intersectsFilterBox(a.getMultiPoint())) return true;
   }
   return false;
 }

@@ -221,8 +221,10 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
 
     for (size_t k = i; k < j; k++) {
       const auto& s = subDE9IM[k];
-      if (partnerMulti) de9im.elementwiseMax(s.m);
-      else de9im.uniteRowGeoms(s.m);
+      if (partnerMulti)
+        de9im.elementwiseMax(s.m);
+      else
+        de9im.uniteRowGeoms(s.m);
 
       // note: the block is sorted by sub, so this is enough for uniquenes
       if (k == i || s.sub != subDE9IM[k - 1].sub) numA[s.m.getDimLeft()]++;
@@ -255,8 +257,8 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
     }
 
     // the subs sizes of the partner, per dim
-    const auto dimsB = partnerMulti ? subDims(partner, sideB)
-                                    : std::array<size_t, 3>{};
+    const auto dimsB =
+        partnerMulti ? subDims(partner, sideB) : std::array<size_t, 3>{};
 
     for (uint8_t d = 0; d < 3; d++) {
       util::geo::DE9IMatrix corrA, corrB;
@@ -270,10 +272,8 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
       corrB.EB(d);
 
       // merge the correction matrices in
-      if (dimsA[d] > numA[d])
-        de9im.elementwiseMax({corrA, d, 0});
-      if (dimsB[d] > numB[d])
-        de9im.elementwiseMax({corrB, 0, d});
+      if (dimsA[d] > numA[d]) de9im.elementwiseMax({corrA, d, 0});
+      if (dimsB[d] > numB[d]) de9im.elementwiseMax({corrB, 0, d});
     }
 
     // coveredA
@@ -460,10 +460,10 @@ RelStats Sweeper::sweep(const SweepEventList* eventsA,
         }
       } else if (cur->in()) {
         // IN event
-        actives[curSide].insert({cur->loY(), cur->upY()},
-                                {cur->id(), cur->b45(), cur->point(),
-                                 cur->otherPoint(), curSide, cur->storeId(),
-                                 cur->nonSelfIsectMultiMember()});
+        actives[curSide].insert(
+            {cur->loY(), cur->upY()},
+            {cur->id(), cur->b45(), cur->point(), cur->otherPoint(), curSide,
+             cur->storeId(), cur->nonSelfIsectMultiMember()});
 
         if (jj % 500000 == 0) {
           auto lon =
@@ -484,8 +484,7 @@ RelStats Sweeper::sweep(const SweepEventList* eventsA,
               " checks/geom, sweepLon=" + std::to_string(lon) + "°, |A|=" +
               std::to_string(actives[0].size() + actives[1].size()) +
               ", |JQ|=" + std::to_string(_jobs.size()) + " (x" +
-              std::to_string(batchSize) +
-              "), |A_mult|=" +
+              std::to_string(batchSize) + "), |A_mult|=" +
               std::to_string(_openMultiIDs[0].size() +
                              _openMultiIDs[1].size()) +
               ", |C|=" + std::to_string(cacheSize.first) + " (" +
@@ -910,7 +909,6 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
   if (!sameGeom(a, aOrig.side, b, bOrig.side) &&
       !(selfExp &&
         (b < a || (sameGeom(a, aOrig.side, b, bOrig.side) && bSub < aSub)))) {
-
     // only multitrack if we have a multi geom involved
     bool noMultiTrack = aSub == 0 && bSub == 0;
 
@@ -919,7 +917,7 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
     // multi geometry, then we can skip the expensive tracking
     auto de9imCor = de9im;
     if (aOrig.nonSelfIsectMultiMember && bSub == 0 && de9im.covers() &&
-                   !de9im.BI() && !de9im.BB()) {
+        !de9im.BI() && !de9im.BB()) {
       util::geo::DE9IMatrix corr;
       uint8_t d = de9imCor.getDimLeft();
       corr.IE(d + 1);
@@ -927,7 +925,7 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
       de9imCor.elementwiseMax({corr, d, 0});
       noMultiTrack = true;
     } else if (bOrig.nonSelfIsectMultiMember && aSub == 0 && de9im.covered() &&
-                   !de9im.IB() && !de9im.BB()) {
+               !de9im.IB() && !de9im.BB()) {
       util::geo::DE9IMatrix corr;
       uint8_t d = de9imCor.getDimRight();
       corr.EI(d + 1);
@@ -940,14 +938,14 @@ void Sweeper::writeDE9IM(size_t t, const std::string& a, size_t aSub,
       std::unique_lock<std::mutex> lock(_mutsDE9IM[t]);
       // just collect the members, they are aggregated in multiOut()
       if (bSub > 0) {
-        _subDE9IM[bOrig.side][t][b].push_back(
-            {a, de9im.transpose(), static_cast<uint32_t>(bSub),
-             static_cast<uint32_t>(aSub)});
+        _subDE9IM[bOrig.side][t][b].push_back({a, de9im.transpose(),
+                                               static_cast<uint32_t>(bSub),
+                                               static_cast<uint32_t>(aSub)});
       }
       if (aSub > 0) {
-        _subDE9IM[aOrig.side][t][a].push_back(
-            {b, de9im, static_cast<uint32_t>(aSub),
-             static_cast<uint32_t>(bSub)});
+        _subDE9IM[aOrig.side][t][a].push_back({b, de9im,
+                                               static_cast<uint32_t>(aSub),
+                                               static_cast<uint32_t>(bSub)});
       }
     } else {
       if (_cfg.de9imFilter.matches(de9imCor)) {
