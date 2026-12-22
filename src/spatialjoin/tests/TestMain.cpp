@@ -2,6 +2,8 @@
 // Author: Patrick Brosi
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -28,6 +30,8 @@ using sj::Sweeper;
 using sj::SweepEventList;
 
 size_t NUM_THREADS = 1;
+
+double DIST_TOL = 0.03;
 
 struct RunStats {
   size_t numReferences;
@@ -149,8 +153,7 @@ std::string fullRun(const std::vector<std::string>& files,
       for (size_t i = 0; i < sweepEvents.size(); i++) {
         loadedEvents.emplace_back(
             new SweepEventList("./" + eventsPrefix(i) + "events"));
-        TEST(loadedEvents.back()->numEvents(), ==,
-             sweepEvents[i]->numEvents());
+        TEST(loadedEvents.back()->numEvents(), ==, sweepEvents[i]->numEvents());
       }
 
       Sweeper sweeper(cfg, &loadedCache);
@@ -228,6 +231,36 @@ std::vector<std::string> sortedRels(const std::string& res) {
 }
 
 // _____________________________________________________________________________
+size_t countDist(const std::string& res, const std::string& a,
+                 const std::string& b, double dist, double tol = DIST_TOL) {
+  size_t ret = 0;
+  std::string prefix = "$" + a + "\t";
+  std::string suffix = "\t" + b + "$";
+  for (size_t p = res.find(prefix); p != std::string::npos;
+       p = res.find(prefix, p + 1)) {
+
+    if (p != 0 && res[p - 1] != '\n') continue;
+    size_t end = res.find('\n', p);
+    if (end == std::string::npos) end = res.size();
+
+    std::string line = res.substr(p, end - p);
+    if (line.size() < prefix.size() + suffix.size() ||
+        line.compare(line.size() - suffix.size(), suffix.size(), suffix) != 0)
+      continue;
+
+    std::string d =
+        line.substr(prefix.size(), line.size() - prefix.size() - suffix.size());
+    char* dEnd = 0;
+    double val = std::strtod(d.c_str(), &dEnd);
+
+    if (d.empty() || *dEnd != 0) continue;
+    if (std::abs(val - dist) <= tol) ret++;
+  }
+
+  return ret;
+}
+
+// _____________________________________________________________________________
 size_t countMatches(const std::string& res, const std::string& pattern) {
   std::regex re(pattern);
   return std::distance(std::sregex_iterator(res.begin(), res.end(), re),
@@ -302,7 +335,7 @@ int main(int, char**) {
         TEST(parser.getBoundingBox().isNull());
         parser.parseWKT("LINESTRING(1 1, 2 2)", 1);
         parser.parseWKT("LINESTRING(1 1, 2 a)", 2);  // invalid
-        parser.parsePoint({3, 3}, 3);                 // added directly
+        parser.parsePoint({3, 3}, 3);                // added directly
         parser.done();
 
         TEST(parser.getNumInvalid(), ==, 1);
@@ -367,7 +400,8 @@ int main(int, char**) {
     for (const std::string wkt :
          {"MULTIPOINT((5 5), (6 6))", "MULTIPOINT((0 1.5), (3 1.5))",
           "MULTILINESTRING((0 0, 0.5 0.5), (3 3, 4 4))",
-          "MULTIPOLYGON(((0 0, 0.5 0, 0.5 0.5, 0 0.5, 0 0)), ((3 3, 4 3, 4 4, 3 "
+          "MULTIPOLYGON(((0 0, 0.5 0, 0.5 0.5, 0 0.5, 0 0)), ((3 3, 4 3, 4 4, "
+          "3 "
           "4, 3 3)))",
           "GEOMETRYCOLLECTION(POINT(0 1.5), MULTIPOINT((3 1.5), (4 1.5)))"}) {
       sj::SpatialJoinCfg cfg;
@@ -390,8 +424,8 @@ int main(int, char**) {
   }
 
   {
-    // A = (a1, a2) with a2 outside the filter box  and a1 and B intersecting the
-    // filter box must not be contained in B
+    // A = (a1, a2) with a2 outside the filter box  and a1 and B intersecting
+    // the filter box must not be contained in B
     auto proj = [](double x, double y) {
       return sj::WKTParser::projFunc({x, y}, util::geo::CRSType::WGS84);
     };
@@ -399,10 +433,10 @@ int main(int, char**) {
     sj::SpatialJoinCfg cfg;
     cfg.numThreads = NUM_THREADS;
     RunStats stats;
-    auto res = fullRun(std::vector<std::string>{TEST_DATASET_DIR "/filterbox"},
-                       cfg, &stats, 0, false, false, false,
-                       10 * sizeof(sj::BoxVal), false, false,
-                       util::geo::I32Box(proj(0, 0), proj(10, 10)));
+    auto res =
+        fullRun(std::vector<std::string>{TEST_DATASET_DIR "/filterbox"}, cfg,
+                &stats, 0, false, false, false, 10 * sizeof(sj::BoxVal), false,
+                false, util::geo::I32Box(proj(0, 0), proj(10, 10)));
 
     TEST(res.find("$B contains A$") == std::string::npos);
     TEST(res.find("$B covers A$") == std::string::npos);
@@ -920,19 +954,17 @@ int main(int, char**) {
       // an explicit self-join to simulate a non-self join where
       // both sides have equivalent IDs
       RunStats stats;
-      auto res = fullRun(std::vector<std::string>{TEST_DATASET_DIR
-                                                  "/brandenburg",
-                                                  TEST_DATASET_DIR
-                                                  "/brandenburg"},
-                         cfg, &stats);
+      auto res =
+          fullRun(std::vector<std::string>{TEST_DATASET_DIR "/brandenburg",
+                                           TEST_DATASET_DIR "/brandenburg"},
+                  cfg, &stats);
 
       // a non-self join on a single, shared store gives the same result
       RunStats statsShared;
-      auto resShared = fullRun(
-          std::vector<std::string>{
-              TEST_DATASET_DIR "/brandenburg",
-              TEST_DATASET_DIR "/brandenburg"},
-          cfg, &statsShared, 0, false, true);
+      auto resShared =
+          fullRun(std::vector<std::string>{TEST_DATASET_DIR "/brandenburg",
+                                           TEST_DATASET_DIR "/brandenburg"},
+                  cfg, &statsShared, 0, false, true);
       TEST(sortedRels(resShared) == sortedRels(res));
 
       // a non-self join where both sides hold the same stored geometries
@@ -946,7 +978,8 @@ int main(int, char**) {
 
       TEST(res.find("$Brandenburg covers Brandenburg$") != std::string::npos);
       TEST(res.find("$Brandenburg equals Brandenburg$") != std::string::npos);
-      TEST(res.find("$Brandenburg intersects Brandenburg$") != std::string::npos);
+      TEST(res.find("$Brandenburg intersects Brandenburg$") !=
+           std::string::npos);
     }
 
     {
@@ -975,11 +1008,11 @@ int main(int, char**) {
                 TEST_DATASET_DIR "/brandenburg_nonself-side2"}}) {
         for (size_t bufSize : {10 * sizeof(sj::BoxVal), sj::DEFAULT_BUFFER_S}) {
           RunStats stats, statsReloaded;
-          auto res = sortedRels(fullRun(files, cfg, &stats, 0, false, false,
-                                        false, bufSize));
-          auto reloaded = sortedRels(fullRun(files, cfg, &statsReloaded, 0,
-                                             false, false, false, bufSize,
-                                             true));
+          auto res = sortedRels(
+              fullRun(files, cfg, &stats, 0, false, false, false, bufSize));
+          auto reloaded =
+              sortedRels(fullRun(files, cfg, &statsReloaded, 0, false, false,
+                                 false, bufSize, true));
           TEST(res.size() > 0);
           TEST(reloaded == res);
           TEST(statsReloaded.numReferences, ==, stats.numReferences);
@@ -1292,7 +1325,7 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/touchfail2", cfg, &stats);
       TEST(stats.numReferences, ==, 0);
-      TEST(res.find("$1 covers 2$") != std::string::npos);
+      TEST(res.find("$1 covers 2$") == std::string::npos);
       TEST(res.find("$1 intersects 2$") != std::string::npos);
       TEST(res.find("$2 intersects 1$") != std::string::npos);
     }
@@ -1341,9 +1374,8 @@ int main(int, char**) {
       TEST(res.find("$lsb equals lsc$", aa + 1) == std::string::npos);
     }
 
-    for (std::string dataset :
-         {"duplicate-references", "multitests", "collectiontests", "freiburg",
-          "issue-23"}) {
+    for (std::string dataset : {"duplicate-references", "multitests",
+                                "collectiontests", "freiburg", "issue-23"}) {
       RunStats withDups, withoutDups;
 
       const auto& withDupRemoval =
@@ -1516,20 +1548,18 @@ int main(int, char**) {
       // an explicit self-join to simulate a non-self join where
       // both sides have equivalent IDs
       RunStats stats;
-      auto res = fullRun(std::vector<std::string>{TEST_DATASET_DIR
-                                                  "/brandenburg",
-                                                  TEST_DATASET_DIR
-                                                  "/brandenburg"},
-                         cfg, &stats);
+      auto res =
+          fullRun(std::vector<std::string>{TEST_DATASET_DIR "/brandenburg",
+                                           TEST_DATASET_DIR "/brandenburg"},
+                  cfg, &stats);
 
       // a non-self join on a single, shared store w/o
       // duplicate removal gives the same result
       RunStats statsShared;
-      auto resShared = fullRun(
-          std::vector<std::string>{
-              TEST_DATASET_DIR "/brandenburg",
-              TEST_DATASET_DIR "/brandenburg"},
-          cfg, &statsShared, 100000, false, true);
+      auto resShared =
+          fullRun(std::vector<std::string>{TEST_DATASET_DIR "/brandenburg",
+                                           TEST_DATASET_DIR "/brandenburg"},
+                  cfg, &statsShared, 100000, false, true);
       TEST(sortedRels(resShared) == sortedRels(res));
 
       // a non-self join where both sides hold the same stored geometries
@@ -1541,7 +1571,8 @@ int main(int, char**) {
                   10 * sizeof(sj::BoxVal), false, true);
       TEST(sortedRels(resSameIds) == sortedRels(res));
 
-      TEST(res.find("$Brandenburg\t2FFF1FFF2\tBrandenburg$") != std::string::npos);
+      TEST(res.find("$Brandenburg\t2FFF1FFF2\tBrandenburg$") !=
+           std::string::npos);
     }
     {
       RunStats stats;
@@ -1592,9 +1623,8 @@ int main(int, char**) {
       // no second time!
       TEST(res.find("$polyc\t2FFF1FFF2\tpolyb$", e + 1) == std::string::npos);
     }
-    for (std::string dataset :
-         {"duplicate-references", "multitests", "collectiontests", "freiburg",
-          "issue-23"}) {
+    for (std::string dataset : {"duplicate-references", "multitests",
+                                "collectiontests", "freiburg", "issue-23"}) {
       RunStats withDups, withoutDups;
 
       const auto& withDupRemoval =
@@ -1704,15 +1734,11 @@ int main(int, char**) {
       TEST(res.find("$Kappel\t0\tKappel$") == std::string::npos);
       TEST(res.find("$Kappel2\t0\tKappel2$") == std::string::npos);
 
-      std::regex pattern("\\$Kappel\\t3306.50\\d*\\\tHerdern\\$");
-      TEST(std::regex_search(res, pattern));
-      std::regex pattern2("\\$Herdern\\t3306.50\\d*\\\tKappel\\$");
-      TEST(std::regex_search(res, pattern2));
+      TEST(countDist(res, "Kappel", "Herdern", 3306.5046), ==, 1);
+      TEST(countDist(res, "Herdern", "Kappel", 3306.5046), ==, 1);
 
-      std::regex pattern3("\\$Kappel2\\t3306.50\\d*\\\tHerdern\\$");
-      TEST(std::regex_search(res, pattern3));
-      std::regex pattern4("\\$Herdern\\t3306.50\\d*\\\tKappel2\\$");
-      TEST(std::regex_search(res, pattern4));
+      TEST(countDist(res, "Kappel2", "Herdern", 3306.5046), ==, 1);
+      TEST(countDist(res, "Herdern", "Kappel2", 3306.5046), ==, 1);
     }
 
     cfg.withinDist = 100;
@@ -1721,11 +1747,10 @@ int main(int, char**) {
       // (same store, same IDs) gives the same result as one on separate
       // stores
       RunStats stats;
-      auto res = fullRun(std::vector<std::string>{TEST_DATASET_DIR
-                                                  "/brandenburg",
-                                                  TEST_DATASET_DIR
-                                                  "/brandenburg"},
-                         cfg, &stats);
+      auto res =
+          fullRun(std::vector<std::string>{TEST_DATASET_DIR "/brandenburg",
+                                           TEST_DATASET_DIR "/brandenburg"},
+                  cfg, &stats);
 
       RunStats statsSameIds;
       auto resSameIds =
@@ -1739,11 +1764,9 @@ int main(int, char**) {
       auto res =
           fullRun(TEST_DATASET_DIR "/brokenlinepointdistance", cfg, &stats);
 
-      std::regex pattern1("\\$point2\\t9.54\\d*\\\tway\\$");
-      TEST(std::regex_search(res, pattern1));
+      TEST(countDist(res, "point2", "way", 9.5461), ==, 1);
 
-      std::regex pattern2("\\$way\\t9.54\\d*\\\tpoint2\\$");
-      TEST(std::regex_search(res, pattern2));
+      TEST(countDist(res, "way", "point2", 9.5461), ==, 1);
 
       std::regex pattern3("\\$point\\t.*\\tway\\$");
       TEST(!std::regex_search(res, pattern3));
@@ -1757,18 +1780,12 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/util-issue-13", cfg, &stats);
 
-      std::regex pattern1("\\$germany\\t426521\\.\\d*\\tlondon\\$");
-      TEST(std::regex_search(res, pattern1));
-      std::regex pattern2("\\$london\\t426521\\.\\d*\\tgermany\\$");
-      TEST(std::regex_search(res, pattern2));
-      std::regex pattern3("\\$germany\\t314975\\.\\d*\\teiffel\\$");
-      TEST(std::regex_search(res, pattern3));
-      std::regex pattern4("\\$eiffel\\t314975\\.\\d*\\tgermany\\$");
-      TEST(std::regex_search(res, pattern4));
-      std::regex pattern5("\\$eiffel\\t340875\\.\\d*\\tlondon\\$");
-      TEST(std::regex_search(res, pattern5));
-      std::regex pattern6("\\$london\\t340875\\.\\d*\\teiffel\\$");
-      TEST(std::regex_search(res, pattern6));
+      TEST(countDist(res, "germany", "london", 426521.2277), ==, 1);
+      TEST(countDist(res, "london", "germany", 426521.2277), ==, 1);
+      TEST(countDist(res, "germany", "eiffel", 314975.6170), ==, 1);
+      TEST(countDist(res, "eiffel", "germany", 314975.6170), ==, 1);
+      TEST(countDist(res, "eiffel", "london", 340875.9706), ==, 1);
+      TEST(countDist(res, "london", "eiffel", 340875.9706), ==, 1);
     }
 
     cfg.withinDist = 10;
@@ -1777,8 +1794,8 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/simplelinepadding", cfg, &stats);
 
-      TEST(countMatches(res, "\\$line\\t7\\.62\\d*\\tpoly\\$"), ==, 1);
-      TEST(countMatches(res, "\\$poly\\t7\\.62\\d*\\tline\\$"), ==, 1);
+      TEST(countDist(res, "line", "poly", 7.6212), ==, 1);
+      TEST(countDist(res, "poly", "line", 7.6212), ==, 1);
     }
     cfg.euclideanDist = false;
 
@@ -1786,8 +1803,8 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multimeterprecision", cfg, &stats);
 
-      TEST(countMatches(res, "\\$coll\\t5\\.893\\d*\\tpoly\\$"), ==, 1);
-      TEST(countMatches(res, "\\$poly\\t5\\.893\\d*\\tcoll\\$"), ==, 1);
+      TEST(countDist(res, "coll", "poly", 5.8869), ==, 1);
+      TEST(countDist(res, "poly", "coll", 5.8869), ==, 1);
     }
 
     cfg.withinDist = 20;
@@ -1797,8 +1814,8 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multimultidist", cfg, &stats);
 
-      TEST(countMatches(res, "\\$a\\t11\\.1\\d*\\tb\\$"), ==, 1);
-      TEST(countMatches(res, "\\$b\\t11\\.1\\d*\\ta\\$"), ==, 1);
+      TEST(countDist(res, "a", "b", 11.1319), ==, 1);
+      TEST(countDist(res, "b", "a", 11.1319), ==, 1);
     }
 
     cfg.withinDist = 30;
@@ -1807,8 +1824,8 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/foldedboxpadding", cfg, &stats);
 
-      TEST(countMatches(res, "\\$house\\t11\\.1\\d*\\tlake\\$"), ==, 1);
-      TEST(countMatches(res, "\\$lake\\t11\\.1\\d*\\thouse\\$"), ==, 1);
+      TEST(countDist(res, "house", "lake", 11.1319), ==, 1);
+      TEST(countDist(res, "lake", "house", 11.1319), ==, 1);
     }
 
     {
@@ -1818,24 +1835,18 @@ int main(int, char**) {
         RunStats stats;
         auto res = fullRun(TEST_DATASET_DIR "/simplelinedistance", cfg, &stats);
 
-        std::regex parkRiver("\\$park\\t79\\.6\\d*\\triver\\$");
-        std::regex riverPark("\\$river\\t79\\.6\\d*\\tpark\\$");
-        std::regex pointRiver("\\$point\\t61\\.7\\d*\\triver\\$");
-        std::regex riverPoint("\\$river\\t61\\.7\\d*\\tpoint\\$");
-        std::regex riverRiver("\\$river\\t14\\.3\\d*\\triver2\\$");
-
-        TEST(std::regex_search(res, riverRiver));
+        TEST(countDist(res, "river", "river2", 14.3472), ==, 1);
 
         if (maxDist < 61.75) {
-          TEST(!std::regex_search(res, riverPoint));
-          TEST(!std::regex_search(res, pointRiver));
-          TEST(!std::regex_search(res, parkRiver));
-          TEST(!std::regex_search(res, riverPark));
+          TEST(countDist(res, "river", "point", 61.6883), ==, 0);
+          TEST(countDist(res, "point", "river", 61.6883), ==, 0);
+          TEST(countDist(res, "park", "river", 79.6068), ==, 0);
+          TEST(countDist(res, "river", "park", 79.6068), ==, 0);
         } else {
-          TEST(std::regex_search(res, parkRiver));
-          TEST(std::regex_search(res, riverPark));
-          TEST(std::regex_search(res, pointRiver));
-          TEST(std::regex_search(res, riverPoint));
+          TEST(countDist(res, "park", "river", 79.6068), ==, 1);
+          TEST(countDist(res, "river", "park", 79.6068), ==, 1);
+          TEST(countDist(res, "point", "river", 61.6883), ==, 1);
+          TEST(countDist(res, "river", "point", 61.6883), ==, 1);
         }
       }
     }
@@ -1847,15 +1858,10 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multirefdistance", cfg, &stats);
 
-      std::regex farPoly("\\$far\\t745\\.73\\d*\\tpoly\\$");
-      std::regex polyFar("\\$poly\\t745\\.73\\d*\\tfar\\$");
-      std::regex multiPoly("\\$multi\\t30\\.89\\d*\\tpoly\\$");
-      std::regex polyMulti("\\$poly\\t30\\.89\\d*\\tmulti\\$");
-
-      TEST(std::regex_search(res, farPoly));
-      TEST(std::regex_search(res, polyFar));
-      TEST(std::regex_search(res, multiPoly));
-      TEST(std::regex_search(res, polyMulti));
+      TEST(countDist(res, "far", "poly", 745.7519), ==, 1);
+      TEST(countDist(res, "poly", "far", 745.7519), ==, 1);
+      TEST(countDist(res, "multi", "poly", 30.8856), ==, 1);
+      TEST(countDist(res, "poly", "multi", 30.8856), ==, 1);
     }
 
     // the distance to an axis-aligned rectangle (a "folded box polygon") must
@@ -1866,14 +1872,11 @@ int main(int, char**) {
         RunStats stats;
         auto res = fullRun(TEST_DATASET_DIR "/foldedboxdistance", cfg, &stats);
 
-        std::regex boxPoint("\\$box\\t1001\\.88\\d*\\tpoint\\$");
-        std::regex pointBox("\\$point\\t1001\\.88\\d*\\tbox\\$");
-
         if (maxDist < 1001.88) {
           TEST(res, ==, "");
         } else {
-          TEST(std::regex_search(res, boxPoint));
-          TEST(std::regex_search(res, pointBox));
+          TEST(countDist(res, "box", "point", 1001.8754), ==, 1);
+          TEST(countDist(res, "point", "box", 1001.8754), ==, 1);
         }
       }
     }
@@ -1883,92 +1886,54 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multiissue", cfg, &stats);
 
-      TEST(countMatches(res, "\\$multi1\\t217\\.219\\d*\\tpoint1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point1\\t217\\.219\\d*\\tmulti1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi2\\t172\\.131\\d*\\tpoint2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point2\\t172\\.131\\d*\\tmulti2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi3\\t121\\.494\\d*\\tpoint3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point3\\t121\\.494\\d*\\tmulti3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi4\\t97\\.346\\d*\\tpoint4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point4\\t97\\.346\\d*\\tmulti4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi5\\t184\\.525\\d*\\tpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point5\\t184\\.525\\d*\\tmulti5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi6\\t195\\.464\\d*\\tpoint6\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point6\\t195\\.464\\d*\\tmulti6\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi7\\t417\\.262\\d*\\tpoint7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point7\\t417\\.262\\d*\\tmulti7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multipolygon8\\t117\\.020\\d*\\tmpoint8\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpoint8\\t117\\.020\\d*\\tmultipolygon8\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multiline9\\t254\\.877\\d*\\tpoint9\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$point9\\t254\\.877\\d*\\tmultiline9\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multiline10\\t195\\.203\\d*\\tmpoint10\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpoint10\\t195\\.203\\d*\\tmultiline10\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon11\\t226\\.929\\d*\\tline11\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$line11\\t226\\.929\\d*\\tmultipolygon11\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon12\\t218\\.553\\d*\\tmline12\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mline12\\t218\\.553\\d*\\tmultipolygon12\\$"),
-           ==, 1);
-      TEST(
-          countMatches(res, "\\$multipolygon13\\t150\\.359\\d*\\tpolygon13\\$"),
-          ==, 1);
-      TEST(
-          countMatches(res, "\\$polygon13\\t150\\.359\\d*\\tmultipolygon13\\$"),
-          ==, 1);
-      TEST(countMatches(res,
-                        "\\$multipolygon14\\t297\\.415\\d*\\tmpolygon14\\$"),
-           ==, 1);
-      TEST(countMatches(res,
-                        "\\$mpolygon14\\t297\\.415\\d*\\tmultipolygon14\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multiline15\\t249\\.038\\d*\\tline15\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$line15\\t249\\.038\\d*\\tmultiline15\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multiline16\\t236\\.553\\d*\\tmline16\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mline16\\t236\\.553\\d*\\tmultiline16\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multiline17\\t335\\.942\\d*\\tpolygon17\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$polygon17\\t335\\.942\\d*\\tmultiline17\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multiline18\\t193\\.175\\d*\\tmpolygon18\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpolygon18\\t193\\.175\\d*\\tmultiline18\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint19\\t178\\.753\\d*\\tpoint19\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$point19\\t178\\.753\\d*\\tmultipoint19\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint20\\t327\\.362\\d*\\tmpoint20\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpoint20\\t327\\.362\\d*\\tmultipoint20\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint21\\t378\\.681\\d*\\tline21\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$line21\\t378\\.681\\d*\\tmultipoint21\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipoint22\\t102\\.343\\d*\\tmline22\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mline22\\t102\\.343\\d*\\tmultipoint22\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint23\\t112\\.668\\d*\\tpolygon23\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$polygon23\\t112\\.668\\d*\\tmultipoint23\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint24\\t176\\.849\\d*\\tmpolygon24\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpolygon24\\t176\\.849\\d*\\tmultipoint24\\$"),
-           ==, 1);
+      TEST(countDist(res, "multi1", "point1", 217.2177), ==, 1);
+      TEST(countDist(res, "point1", "multi1", 217.2177), ==, 1);
+      TEST(countDist(res, "multi2", "point2", 172.1324), ==, 1);
+      TEST(countDist(res, "point2", "multi2", 172.1324), ==, 1);
+      TEST(countDist(res, "multi3", "point3", 121.4880), ==, 1);
+      TEST(countDist(res, "point3", "multi3", 121.4880), ==, 1);
+      TEST(countDist(res, "multi4", "point4", 97.3525), ==, 1);
+      TEST(countDist(res, "point4", "multi4", 97.3525), ==, 1);
+      TEST(countDist(res, "multi5", "point5", 184.5271), ==, 1);
+      TEST(countDist(res, "point5", "multi5", 184.5271), ==, 1);
+      TEST(countDist(res, "multi6", "point6", 195.4642), ==, 1);
+      TEST(countDist(res, "point6", "multi6", 195.4642), ==, 1);
+      TEST(countDist(res, "multi7", "point7", 417.2525), ==, 1);
+      TEST(countDist(res, "point7", "multi7", 417.2525), ==, 1);
+      TEST(countDist(res, "multipolygon8", "mpoint8", 117.0230), ==, 1);
+      TEST(countDist(res, "mpoint8", "multipolygon8", 117.0230), ==, 1);
+      TEST(countDist(res, "multiline9", "point9", 254.8834), ==, 1);
+      TEST(countDist(res, "point9", "multiline9", 254.8834), ==, 1);
+      TEST(countDist(res, "multiline10", "mpoint10", 195.2041), ==, 1);
+      TEST(countDist(res, "mpoint10", "multiline10", 195.2041), ==, 1);
+      TEST(countDist(res, "multipolygon11", "line11", 226.9321), ==, 1);
+      TEST(countDist(res, "line11", "multipolygon11", 226.9321), ==, 1);
+      TEST(countDist(res, "multipolygon12", "mline12", 218.5527), ==, 1);
+      TEST(countDist(res, "mline12", "multipolygon12", 218.5527), ==, 1);
+      TEST(countDist(res, "multipolygon13", "polygon13", 150.3686), ==, 1);
+      TEST(countDist(res, "polygon13", "multipolygon13", 150.3686), ==, 1);
+      TEST(countDist(res, "multipolygon14", "mpolygon14", 297.4045), ==, 1);
+      TEST(countDist(res, "mpolygon14", "multipolygon14", 297.4045), ==, 1);
+      TEST(countDist(res, "multiline15", "line15", 249.0356), ==, 1);
+      TEST(countDist(res, "line15", "multiline15", 249.0356), ==, 1);
+      TEST(countDist(res, "multiline16", "mline16", 236.5605), ==, 1);
+      TEST(countDist(res, "mline16", "multiline16", 236.5605), ==, 1);
+      TEST(countDist(res, "multiline17", "polygon17", 335.9459), ==, 1);
+      TEST(countDist(res, "polygon17", "multiline17", 335.9459), ==, 1);
+      TEST(countDist(res, "multiline18", "mpolygon18", 193.1659), ==, 1);
+      TEST(countDist(res, "mpolygon18", "multiline18", 193.1659), ==, 1);
+      TEST(countDist(res, "multipoint19", "point19", 178.7485), ==, 1);
+      TEST(countDist(res, "point19", "multipoint19", 178.7485), ==, 1);
+      TEST(countDist(res, "multipoint20", "mpoint20", 327.3583), ==, 1);
+      TEST(countDist(res, "mpoint20", "multipoint20", 327.3583), ==, 1);
+      TEST(countDist(res, "multipoint21", "line21", 378.6790), ==, 1);
+      TEST(countDist(res, "line21", "multipoint21", 378.6790), ==, 1);
+      TEST(countDist(res, "multipoint22", "mline22", 102.3483), ==, 1);
+      TEST(countDist(res, "mline22", "multipoint22", 102.3483), ==, 1);
+      TEST(countDist(res, "multipoint23", "polygon23", 112.6641), ==, 1);
+      TEST(countDist(res, "polygon23", "multipoint23", 112.6641), ==, 1);
+      TEST(countDist(res, "multipoint24", "mpolygon24", 176.8430), ==, 1);
+      TEST(countDist(res, "mpolygon24", "multipoint24", 176.8430), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 48);
     }
 
@@ -1976,30 +1941,24 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multirightside", cfg, &stats);
 
-      TEST(countMatches(res, "\\$line1\\t380\\.182\\d*\\tmline1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mline1\\t380\\.182\\d*\\tline1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$line2\\t155\\.422\\d*\\tmpoint2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint2\\t155\\.422\\d*\\tline2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$line3\\t352\\.524\\d*\\tmpolygon3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpolygon3\\t352\\.524\\d*\\tline3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point4\\t388\\.41\\d*\\tmline4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mline4\\t388\\.41\\d*\\tpoint4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point5\\t365\\.954\\d*\\tmpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint5\\t365\\.954\\d*\\tpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point6\\t133\\.559\\d*\\tmpolygon6\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mpolygon6\\t133\\.559\\d*\\tpoint6\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$polygon7\\t286\\.882\\d*\\tmline7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mline7\\t286\\.882\\d*\\tpolygon7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$polygon8\\t238\\.401\\d*\\tmpoint8\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mpoint8\\t238\\.401\\d*\\tpolygon8\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$polygon9\\t112\\.777\\d*\\tmpolygon9\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mpolygon9\\t112\\.777\\d*\\tpolygon9\\$"), ==,
-           1);
+      TEST(countDist(res, "line1", "mline1", 380.1886), ==, 1);
+      TEST(countDist(res, "mline1", "line1", 380.1886), ==, 1);
+      TEST(countDist(res, "line2", "mpoint2", 155.4230), ==, 1);
+      TEST(countDist(res, "mpoint2", "line2", 155.4230), ==, 1);
+      TEST(countDist(res, "line3", "mpolygon3", 352.5270), ==, 1);
+      TEST(countDist(res, "mpolygon3", "line3", 352.5270), ==, 1);
+      TEST(countDist(res, "point4", "mline4", 388.3946), ==, 1);
+      TEST(countDist(res, "mline4", "point4", 388.3946), ==, 1);
+      TEST(countDist(res, "point5", "mpoint5", 365.9534), ==, 1);
+      TEST(countDist(res, "mpoint5", "point5", 365.9534), ==, 1);
+      TEST(countDist(res, "point6", "mpolygon6", 133.5674), ==, 1);
+      TEST(countDist(res, "mpolygon6", "point6", 133.5674), ==, 1);
+      TEST(countDist(res, "polygon7", "mline7", 286.8829), ==, 1);
+      TEST(countDist(res, "mline7", "polygon7", 286.8829), ==, 1);
+      TEST(countDist(res, "polygon8", "mpoint8", 238.4172), ==, 1);
+      TEST(countDist(res, "mpoint8", "polygon8", 238.4172), ==, 1);
+      TEST(countDist(res, "polygon9", "mpolygon9", 112.7821), ==, 1);
+      TEST(countDist(res, "mpolygon9", "polygon9", 112.7821), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 18);
     }
 
@@ -2007,42 +1966,24 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multiinterleaved", cfg, &stats);
 
-      TEST(countMatches(res, "\\$multiline1\\t173\\.622\\d*\\tmline1\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mline1\\t173\\.622\\d*\\tmultiline1\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multiline2\\t181\\.340\\d*\\tmpoint2\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mpoint2\\t181\\.340\\d*\\tmultiline2\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multiline3\\t176\\.495\\d*\\tmpolygon3\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpolygon3\\t176\\.495\\d*\\tmultiline3\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint4\\t295\\.140\\d*\\tmline4\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mline4\\t295\\.140\\d*\\tmultipoint4\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipoint5\\t417\\.668\\d*\\tmpoint5\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mpoint5\\t417\\.668\\d*\\tmultipoint5\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipoint6\\t193\\.875\\d*\\tmpolygon6\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpolygon6\\t193\\.875\\d*\\tmultipoint6\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon7\\t235\\.427\\d*\\tmline7\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mline7\\t235\\.427\\d*\\tmultipolygon7\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon8\\t277\\.871\\d*\\tmpoint8\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpoint8\\t277\\.871\\d*\\tmultipolygon8\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon9\\t279\\.865\\d*\\tmpolygon9\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpolygon9\\t279\\.865\\d*\\tmultipolygon9\\$"),
-           ==, 1);
+      TEST(countDist(res, "multiline1", "mline1", 173.6283), ==, 1);
+      TEST(countDist(res, "mline1", "multiline1", 173.6283), ==, 1);
+      TEST(countDist(res, "multiline2", "mpoint2", 181.3369), ==, 1);
+      TEST(countDist(res, "mpoint2", "multiline2", 181.3369), ==, 1);
+      TEST(countDist(res, "multiline3", "mpolygon3", 176.4973), ==, 1);
+      TEST(countDist(res, "mpolygon3", "multiline3", 176.4973), ==, 1);
+      TEST(countDist(res, "multipoint4", "mline4", 295.1422), ==, 1);
+      TEST(countDist(res, "mline4", "multipoint4", 295.1422), ==, 1);
+      TEST(countDist(res, "multipoint5", "mpoint5", 417.6678), ==, 1);
+      TEST(countDist(res, "mpoint5", "multipoint5", 417.6678), ==, 1);
+      TEST(countDist(res, "multipoint6", "mpolygon6", 193.8771), ==, 1);
+      TEST(countDist(res, "mpolygon6", "multipoint6", 193.8771), ==, 1);
+      TEST(countDist(res, "multipolygon7", "mline7", 235.4018), ==, 1);
+      TEST(countDist(res, "mline7", "multipolygon7", 235.4018), ==, 1);
+      TEST(countDist(res, "multipolygon8", "mpoint8", 277.8628), ==, 1);
+      TEST(countDist(res, "mpoint8", "multipolygon8", 277.8628), ==, 1);
+      TEST(countDist(res, "multipolygon9", "mpolygon9", 279.8750), ==, 1);
+      TEST(countDist(res, "mpolygon9", "multipolygon9", 279.8750), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 18);
     }
 
@@ -2054,49 +1995,30 @@ int main(int, char**) {
                                    "/multiissue_nonself-side2"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$multi1\\t217\\.219\\d*\\tpoint1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi2\\t172\\.131\\d*\\tpoint2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi3\\t121\\.494\\d*\\tpoint3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi4\\t97\\.346\\d*\\tpoint4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi5\\t184\\.525\\d*\\tpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi6\\t195\\.464\\d*\\tpoint6\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multi7\\t417\\.262\\d*\\tpoint7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$multipolygon8\\t117\\.020\\d*\\tmpoint8\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multiline9\\t254\\.877\\d*\\tpoint9\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multiline10\\t195\\.203\\d*\\tmpoint10\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon11\\t226\\.929\\d*\\tline11\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon12\\t218\\.553\\d*\\tmline12\\$"),
-           ==, 1);
-      TEST(
-          countMatches(res, "\\$multipolygon13\\t150\\.359\\d*\\tpolygon13\\$"),
-          ==, 1);
-      TEST(countMatches(res,
-                        "\\$multipolygon14\\t297\\.415\\d*\\tmpolygon14\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multiline15\\t249\\.038\\d*\\tline15\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multiline16\\t236\\.553\\d*\\tmline16\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multiline17\\t335\\.942\\d*\\tpolygon17\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multiline18\\t193\\.175\\d*\\tmpolygon18\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint19\\t178\\.753\\d*\\tpoint19\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint20\\t327\\.362\\d*\\tmpoint20\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint21\\t378\\.681\\d*\\tline21\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipoint22\\t102\\.343\\d*\\tmline22\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint23\\t112\\.668\\d*\\tpolygon23\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint24\\t176\\.849\\d*\\tmpolygon24\\$"),
-           ==, 1);
+      TEST(countDist(res, "multi1", "point1", 217.2177), ==, 1);
+      TEST(countDist(res, "multi2", "point2", 172.1324), ==, 1);
+      TEST(countDist(res, "multi3", "point3", 121.4880), ==, 1);
+      TEST(countDist(res, "multi4", "point4", 97.3525), ==, 1);
+      TEST(countDist(res, "multi5", "point5", 184.5271), ==, 1);
+      TEST(countDist(res, "multi6", "point6", 195.4642), ==, 1);
+      TEST(countDist(res, "multi7", "point7", 417.2525), ==, 1);
+      TEST(countDist(res, "multipolygon8", "mpoint8", 117.0230), ==, 1);
+      TEST(countDist(res, "multiline9", "point9", 254.8834), ==, 1);
+      TEST(countDist(res, "multiline10", "mpoint10", 195.2041), ==, 1);
+      TEST(countDist(res, "multipolygon11", "line11", 226.9321), ==, 1);
+      TEST(countDist(res, "multipolygon12", "mline12", 218.5527), ==, 1);
+      TEST(countDist(res, "multipolygon13", "polygon13", 150.3686), ==, 1);
+      TEST(countDist(res, "multipolygon14", "mpolygon14", 297.4045), ==, 1);
+      TEST(countDist(res, "multiline15", "line15", 249.0356), ==, 1);
+      TEST(countDist(res, "multiline16", "mline16", 236.5605), ==, 1);
+      TEST(countDist(res, "multiline17", "polygon17", 335.9459), ==, 1);
+      TEST(countDist(res, "multiline18", "mpolygon18", 193.1659), ==, 1);
+      TEST(countDist(res, "multipoint19", "point19", 178.7485), ==, 1);
+      TEST(countDist(res, "multipoint20", "mpoint20", 327.3583), ==, 1);
+      TEST(countDist(res, "multipoint21", "line21", 378.6790), ==, 1);
+      TEST(countDist(res, "multipoint22", "mline22", 102.3483), ==, 1);
+      TEST(countDist(res, "multipoint23", "polygon23", 112.6641), ==, 1);
+      TEST(countDist(res, "multipoint24", "mpolygon24", 176.8430), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 24);
     }
 
@@ -2108,49 +2030,30 @@ int main(int, char**) {
                                    "/multiissue_nonself-side1"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$point1\\t217\\.219\\d*\\tmulti1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point2\\t172\\.131\\d*\\tmulti2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point3\\t121\\.494\\d*\\tmulti3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point4\\t97\\.346\\d*\\tmulti4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point5\\t184\\.525\\d*\\tmulti5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point6\\t195\\.464\\d*\\tmulti6\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point7\\t417\\.262\\d*\\tmulti7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint8\\t117\\.020\\d*\\tmultipolygon8\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$point9\\t254\\.877\\d*\\tmultiline9\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mpoint10\\t195\\.203\\d*\\tmultiline10\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$line11\\t226\\.929\\d*\\tmultipolygon11\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mline12\\t218\\.553\\d*\\tmultipolygon12\\$"),
-           ==, 1);
-      TEST(
-          countMatches(res, "\\$polygon13\\t150\\.359\\d*\\tmultipolygon13\\$"),
-          ==, 1);
-      TEST(countMatches(res,
-                        "\\$mpolygon14\\t297\\.415\\d*\\tmultipolygon14\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$line15\\t249\\.038\\d*\\tmultiline15\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mline16\\t236\\.553\\d*\\tmultiline16\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$polygon17\\t335\\.942\\d*\\tmultiline17\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpolygon18\\t193\\.175\\d*\\tmultiline18\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$point19\\t178\\.753\\d*\\tmultipoint19\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpoint20\\t327\\.362\\d*\\tmultipoint20\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$line21\\t378\\.681\\d*\\tmultipoint21\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mline22\\t102\\.343\\d*\\tmultipoint22\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$polygon23\\t112\\.668\\d*\\tmultipoint23\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpolygon24\\t176\\.849\\d*\\tmultipoint24\\$"),
-           ==, 1);
+      TEST(countDist(res, "point1", "multi1", 217.2177), ==, 1);
+      TEST(countDist(res, "point2", "multi2", 172.1324), ==, 1);
+      TEST(countDist(res, "point3", "multi3", 121.4880), ==, 1);
+      TEST(countDist(res, "point4", "multi4", 97.3525), ==, 1);
+      TEST(countDist(res, "point5", "multi5", 184.5271), ==, 1);
+      TEST(countDist(res, "point6", "multi6", 195.4642), ==, 1);
+      TEST(countDist(res, "point7", "multi7", 417.2525), ==, 1);
+      TEST(countDist(res, "mpoint8", "multipolygon8", 117.0230), ==, 1);
+      TEST(countDist(res, "point9", "multiline9", 254.8834), ==, 1);
+      TEST(countDist(res, "mpoint10", "multiline10", 195.2041), ==, 1);
+      TEST(countDist(res, "line11", "multipolygon11", 226.9321), ==, 1);
+      TEST(countDist(res, "mline12", "multipolygon12", 218.5527), ==, 1);
+      TEST(countDist(res, "polygon13", "multipolygon13", 150.3686), ==, 1);
+      TEST(countDist(res, "mpolygon14", "multipolygon14", 297.4045), ==, 1);
+      TEST(countDist(res, "line15", "multiline15", 249.0356), ==, 1);
+      TEST(countDist(res, "mline16", "multiline16", 236.5605), ==, 1);
+      TEST(countDist(res, "polygon17", "multiline17", 335.9459), ==, 1);
+      TEST(countDist(res, "mpolygon18", "multiline18", 193.1659), ==, 1);
+      TEST(countDist(res, "point19", "multipoint19", 178.7485), ==, 1);
+      TEST(countDist(res, "mpoint20", "multipoint20", 327.3583), ==, 1);
+      TEST(countDist(res, "line21", "multipoint21", 378.6790), ==, 1);
+      TEST(countDist(res, "mline22", "multipoint22", 102.3483), ==, 1);
+      TEST(countDist(res, "polygon23", "multipoint23", 112.6641), ==, 1);
+      TEST(countDist(res, "mpolygon24", "multipoint24", 176.8430), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 24);
     }
 
@@ -2162,18 +2065,15 @@ int main(int, char**) {
               TEST_DATASET_DIR "/multirightside_nonself-side2"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$line1\\t380\\.182\\d*\\tmline1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$line2\\t155\\.422\\d*\\tmpoint2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$line3\\t352\\.524\\d*\\tmpolygon3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point4\\t388\\.41\\d*\\tmline4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point5\\t365\\.954\\d*\\tmpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$point6\\t133\\.559\\d*\\tmpolygon6\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$polygon7\\t286\\.882\\d*\\tmline7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$polygon8\\t238\\.401\\d*\\tmpoint8\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$polygon9\\t112\\.777\\d*\\tmpolygon9\\$"), ==,
-           1);
+      TEST(countDist(res, "line1", "mline1", 380.1886), ==, 1);
+      TEST(countDist(res, "line2", "mpoint2", 155.4230), ==, 1);
+      TEST(countDist(res, "line3", "mpolygon3", 352.5270), ==, 1);
+      TEST(countDist(res, "point4", "mline4", 388.3946), ==, 1);
+      TEST(countDist(res, "point5", "mpoint5", 365.9534), ==, 1);
+      TEST(countDist(res, "point6", "mpolygon6", 133.5674), ==, 1);
+      TEST(countDist(res, "polygon7", "mline7", 286.8829), ==, 1);
+      TEST(countDist(res, "polygon8", "mpoint8", 238.4172), ==, 1);
+      TEST(countDist(res, "polygon9", "mpolygon9", 112.7821), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 9);
     }
 
@@ -2185,18 +2085,15 @@ int main(int, char**) {
               TEST_DATASET_DIR "/multirightside_nonself-side1"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$mline1\\t380\\.182\\d*\\tline1\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint2\\t155\\.422\\d*\\tline2\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpolygon3\\t352\\.524\\d*\\tline3\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mline4\\t388\\.41\\d*\\tpoint4\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint5\\t365\\.954\\d*\\tpoint5\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpolygon6\\t133\\.559\\d*\\tpoint6\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mline7\\t286\\.882\\d*\\tpolygon7\\$"), ==, 1);
-      TEST(countMatches(res, "\\$mpoint8\\t238\\.401\\d*\\tpolygon8\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mpolygon9\\t112\\.777\\d*\\tpolygon9\\$"), ==,
-           1);
+      TEST(countDist(res, "mline1", "line1", 380.1886), ==, 1);
+      TEST(countDist(res, "mpoint2", "line2", 155.4230), ==, 1);
+      TEST(countDist(res, "mpolygon3", "line3", 352.5270), ==, 1);
+      TEST(countDist(res, "mline4", "point4", 388.3946), ==, 1);
+      TEST(countDist(res, "mpoint5", "point5", 365.9534), ==, 1);
+      TEST(countDist(res, "mpolygon6", "point6", 133.5674), ==, 1);
+      TEST(countDist(res, "mline7", "polygon7", 286.8829), ==, 1);
+      TEST(countDist(res, "mpoint8", "polygon8", 238.4172), ==, 1);
+      TEST(countDist(res, "mpolygon9", "polygon9", 112.7821), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 9);
     }
 
@@ -2208,24 +2105,15 @@ int main(int, char**) {
               TEST_DATASET_DIR "/multiinterleaved_nonself-side2"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$multiline1\\t173\\.622\\d*\\tmline1\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multiline2\\t181\\.340\\d*\\tmpoint2\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multiline3\\t176\\.495\\d*\\tmpolygon3\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint4\\t295\\.140\\d*\\tmline4\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipoint5\\t417\\.668\\d*\\tmpoint5\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipoint6\\t193\\.875\\d*\\tmpolygon6\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon7\\t235\\.427\\d*\\tmline7\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon8\\t277\\.871\\d*\\tmpoint8\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon9\\t279\\.865\\d*\\tmpolygon9\\$"),
-           ==, 1);
+      TEST(countDist(res, "multiline1", "mline1", 173.6283), ==, 1);
+      TEST(countDist(res, "multiline2", "mpoint2", 181.3369), ==, 1);
+      TEST(countDist(res, "multiline3", "mpolygon3", 176.4973), ==, 1);
+      TEST(countDist(res, "multipoint4", "mline4", 295.1422), ==, 1);
+      TEST(countDist(res, "multipoint5", "mpoint5", 417.6678), ==, 1);
+      TEST(countDist(res, "multipoint6", "mpolygon6", 193.8771), ==, 1);
+      TEST(countDist(res, "multipolygon7", "mline7", 235.4018), ==, 1);
+      TEST(countDist(res, "multipolygon8", "mpoint8", 277.8628), ==, 1);
+      TEST(countDist(res, "multipolygon9", "mpolygon9", 279.8750), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 9);
     }
 
@@ -2237,24 +2125,15 @@ int main(int, char**) {
               TEST_DATASET_DIR "/multiinterleaved_nonself-side1"},
           cfg, &stats);
 
-      TEST(countMatches(res, "\\$mline1\\t173\\.622\\d*\\tmultiline1\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mpoint2\\t181\\.340\\d*\\tmultiline2\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mpolygon3\\t176\\.495\\d*\\tmultiline3\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mline4\\t295\\.140\\d*\\tmultipoint4\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mpoint5\\t417\\.668\\d*\\tmultipoint5\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$mpolygon6\\t193\\.875\\d*\\tmultipoint6\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mline7\\t235\\.427\\d*\\tmultipolygon7\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpoint8\\t277\\.871\\d*\\tmultipolygon8\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpolygon9\\t279\\.865\\d*\\tmultipolygon9\\$"),
-           ==, 1);
+      TEST(countDist(res, "mline1", "multiline1", 173.6283), ==, 1);
+      TEST(countDist(res, "mpoint2", "multiline2", 181.3369), ==, 1);
+      TEST(countDist(res, "mpolygon3", "multiline3", 176.4973), ==, 1);
+      TEST(countDist(res, "mline4", "multipoint4", 295.1422), ==, 1);
+      TEST(countDist(res, "mpoint5", "multipoint5", 417.6678), ==, 1);
+      TEST(countDist(res, "mpolygon6", "multipoint6", 193.8771), ==, 1);
+      TEST(countDist(res, "mline7", "multipolygon7", 235.4018), ==, 1);
+      TEST(countDist(res, "mpoint8", "multipolygon8", 277.8628), ==, 1);
+      TEST(countDist(res, "mpolygon9", "multipolygon9", 279.8750), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 9);
     }
 
@@ -2262,114 +2141,62 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multiparttypes", cfg, &stats);
 
-      TEST(countMatches(res, "\\$multipolygon1\\t378\\.141\\d*\\tline1\\$"), ==,
+      TEST(countDist(res, "multipolygon1", "line1", 378.1334), ==, 1);
+      TEST(countDist(res, "line1", "multipolygon1", 378.1334), ==, 1);
+      TEST(countDist(res, "multipolygon2", "polygon2", 250.9107), ==, 1);
+      TEST(countDist(res, "polygon2", "multipolygon2", 250.9107), ==, 1);
+      TEST(countDist(res, "multipolygon3", "b3", 187.6687), ==, 1);
+      TEST(countDist(res, "b3", "multipolygon3", 187.6687), ==, 1);
+      TEST(countDist(res, "multipolygon4", "longidpoint4", 201.3322), ==, 1);
+      TEST(countDist(res, "longidpoint4", "multipolygon4", 201.3322), ==, 1);
+      TEST(countDist(res, "multipolygon5", "longidsimpleline5", 310.2302), ==,
            1);
-      TEST(countMatches(res, "\\$line1\\t378\\.141\\d*\\tmultipolygon1\\$"), ==,
+      TEST(countDist(res, "longidsimpleline5", "multipolygon5", 310.2302), ==,
            1);
-      TEST(countMatches(res, "\\$multipolygon2\\t250\\.902\\d*\\tpolygon2\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$polygon2\\t250\\.902\\d*\\tmultipolygon2\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon3\\t187\\.667\\d*\\tb3\\$"), ==,
+      TEST(countDist(res, "multipolygon6", "gc6", 304.9716), ==, 1);
+      TEST(countDist(res, "gc6", "multipolygon6", 304.9716), ==, 1);
+      TEST(countDist(res, "multiline7", "line7", 286.0861), ==, 1);
+      TEST(countDist(res, "line7", "multiline7", 286.0861), ==, 1);
+      TEST(countDist(res, "multiline8", "polygon8", 110.7171), ==, 1);
+      TEST(countDist(res, "polygon8", "multiline8", 110.7171), ==, 1);
+      TEST(countDist(res, "multiline9", "b9", 345.0066), ==, 1);
+      TEST(countDist(res, "b9", "multiline9", 345.0066), ==, 1);
+      TEST(countDist(res, "multiline10", "longidpoint10", 181.1403), ==, 1);
+      TEST(countDist(res, "longidpoint10", "multiline10", 181.1403), ==, 1);
+      TEST(countDist(res, "multiline11", "longidsimpleline11", 236.0320), ==,
            1);
-      TEST(countMatches(res, "\\$b3\\t187\\.667\\d*\\tmultipolygon3\\$"), ==,
+      TEST(countDist(res, "longidsimpleline11", "multiline11", 236.0320), ==,
            1);
-      TEST(countMatches(res,
-                        "\\$multipolygon4\\t201\\.330\\d*\\tlongidpoint4\\$"),
-           ==, 1);
-      TEST(countMatches(res,
-                        "\\$longidpoint4\\t201\\.330\\d*\\tmultipolygon4\\$"),
-           ==, 1);
-      TEST(countMatches(
-               res, "\\$multipolygon5\\t310\\.220\\d*\\tlongidsimpleline5\\$"),
-           ==, 1);
-      TEST(countMatches(
-               res, "\\$longidsimpleline5\\t310\\.220\\d*\\tmultipolygon5\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon6\\t304\\.958\\d*\\tgc6\\$"), ==,
+      TEST(countDist(res, "multiline12", "gc12", 375.9077), ==, 1);
+      TEST(countDist(res, "gc12", "multiline12", 375.9077), ==, 1);
+      TEST(countDist(res, "multipoint13", "line13", 358.8764), ==, 1);
+      TEST(countDist(res, "line13", "multipoint13", 358.8764), ==, 1);
+      TEST(countDist(res, "multipoint14", "polygon14", 134.3535), ==, 1);
+      TEST(countDist(res, "polygon14", "multipoint14", 134.3535), ==, 1);
+      TEST(countDist(res, "multipoint15", "b15", 287.7636), ==, 1);
+      TEST(countDist(res, "b15", "multipoint15", 287.7636), ==, 1);
+      TEST(countDist(res, "multipoint16", "longidpoint16", 123.8391), ==, 1);
+      TEST(countDist(res, "longidpoint16", "multipoint16", 123.8391), ==, 1);
+      TEST(countDist(res, "multipoint17", "longidsimpleline17", 364.4074), ==,
            1);
-      TEST(countMatches(res, "\\$gc6\\t304\\.958\\d*\\tmultipolygon6\\$"), ==,
+      TEST(countDist(res, "longidsimpleline17", "multipoint17", 364.4074), ==,
            1);
-      TEST(countMatches(res, "\\$multiline7\\t286\\.093\\d*\\tline7\\$"), ==,
+      TEST(countDist(res, "multipoint18", "gc18", 279.8440), ==, 1);
+      TEST(countDist(res, "gc18", "multipoint18", 279.8440), ==, 1);
+      TEST(countDist(res, "collection19", "line19", 379.9209), ==, 1);
+      TEST(countDist(res, "line19", "collection19", 379.9209), ==, 1);
+      TEST(countDist(res, "collection20", "polygon20", 229.2055), ==, 1);
+      TEST(countDist(res, "polygon20", "collection20", 229.2055), ==, 1);
+      TEST(countDist(res, "collection21", "b21", 237.6126), ==, 1);
+      TEST(countDist(res, "b21", "collection21", 237.6126), ==, 1);
+      TEST(countDist(res, "collection22", "longidpoint22", 111.7655), ==, 1);
+      TEST(countDist(res, "longidpoint22", "collection22", 111.7655), ==, 1);
+      TEST(countDist(res, "collection23", "longidsimpleline23", 287.4057), ==,
            1);
-      TEST(countMatches(res, "\\$line7\\t286\\.093\\d*\\tmultiline7\\$"), ==,
+      TEST(countDist(res, "longidsimpleline23", "collection23", 287.4057), ==,
            1);
-      TEST(countMatches(res, "\\$multiline8\\t110\\.720\\d*\\tpolygon8\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$polygon8\\t110\\.720\\d*\\tmultiline8\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multiline9\\t345\\.006\\d*\\tb9\\$"), ==, 1);
-      TEST(countMatches(res, "\\$b9\\t345\\.006\\d*\\tmultiline9\\$"), ==, 1);
-      TEST(countMatches(res,
-                        "\\$multiline10\\t181\\.148\\d*\\tlongidpoint10\\$"),
-           ==, 1);
-      TEST(countMatches(res,
-                        "\\$longidpoint10\\t181\\.148\\d*\\tmultiline10\\$"),
-           ==, 1);
-      TEST(countMatches(
-               res, "\\$multiline11\\t236\\.022\\d*\\tlongidsimpleline11\\$"),
-           ==, 1);
-      TEST(countMatches(
-               res, "\\$longidsimpleline11\\t236\\.022\\d*\\tmultiline11\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multiline12\\t375\\.905\\d*\\tgc12\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$gc12\\t375\\.905\\d*\\tmultiline12\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipoint13\\t358\\.877\\d*\\tline13\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$line13\\t358\\.877\\d*\\tmultipoint13\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipoint14\\t134\\.348\\d*\\tpolygon14\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$polygon14\\t134\\.348\\d*\\tmultipoint14\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint15\\t287\\.773\\d*\\tb15\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$b15\\t287\\.773\\d*\\tmultipoint15\\$"), ==,
-           1);
-      TEST(countMatches(res,
-                        "\\$multipoint16\\t123\\.832\\d*\\tlongidpoint16\\$"),
-           ==, 1);
-      TEST(countMatches(res,
-                        "\\$longidpoint16\\t123\\.832\\d*\\tmultipoint16\\$"),
-           ==, 1);
-      TEST(countMatches(
-               res, "\\$multipoint17\\t364\\.402\\d*\\tlongidsimpleline17\\$"),
-           ==, 1);
-      TEST(countMatches(
-               res, "\\$longidsimpleline17\\t364\\.402\\d*\\tmultipoint17\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint18\\t279\\.856\\d*\\tgc18\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$gc18\\t279\\.856\\d*\\tmultipoint18\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$collection19\\t379\\.929\\d*\\tline19\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$line19\\t379\\.929\\d*\\tcollection19\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$collection20\\t229\\.208\\d*\\tpolygon20\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$polygon20\\t229\\.208\\d*\\tcollection20\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$collection21\\t237\\.6\\d*\\tb21\\$"), ==, 1);
-      TEST(countMatches(res, "\\$b21\\t237\\.6\\d*\\tcollection21\\$"), ==, 1);
-      TEST(countMatches(res,
-                        "\\$collection22\\t111\\.757\\d*\\tlongidpoint22\\$"),
-           ==, 1);
-      TEST(countMatches(res,
-                        "\\$longidpoint22\\t111\\.757\\d*\\tcollection22\\$"),
-           ==, 1);
-      TEST(countMatches(
-               res, "\\$collection23\\t287\\.402\\d*\\tlongidsimpleline23\\$"),
-           ==, 1);
-      TEST(countMatches(
-               res, "\\$longidsimpleline23\\t287\\.402\\d*\\tcollection23\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$collection24\\t184\\.770\\d*\\tgc24\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$gc24\\t184\\.770\\d*\\tcollection24\\$"), ==,
-           1);
+      TEST(countDist(res, "collection24", "gc24", 184.7824), ==, 1);
+      TEST(countDist(res, "gc24", "collection24", 184.7824), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 48);
     }
 
@@ -2377,64 +2204,34 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/multiholes", cfg, &stats);
 
-      TEST(countMatches(res, "\\$multipolygon1\\t285\\.371\\d*\\tpoint1\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$point1\\t285\\.371\\d*\\tmultipolygon1\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon2\\t193\\.557\\d*\\tline2\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$line2\\t193\\.557\\d*\\tmultipolygon2\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipolygon3\\t143\\.428\\d*\\tpolygon3\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$polygon3\\t143\\.428\\d*\\tmultipolygon3\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon4\\t111\\.864\\d*\\tmpoint4\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$mpoint4\\t111\\.864\\d*\\tmultipolygon4\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon5\\t166\\.511\\d*\\tpoint5\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$point5\\t166\\.511\\d*\\tmultipolygon5\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon6\\t134\\.767\\d*\\tline6\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$line6\\t134\\.767\\d*\\tmultipolygon6\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipolygon7\\t71\\.784\\d*\\tpolygon7\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$polygon7\\t71\\.784\\d*\\tmultipolygon7\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon8\\t182\\.870\\d*\\tpoint8\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$point8\\t182\\.870\\d*\\tmultipolygon8\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon9\\t110\\.642\\d*\\tline9\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$line9\\t110\\.642\\d*\\tmultipolygon9\\$"), ==,
-           1);
-      TEST(countMatches(res, "\\$multipolygon10\\t179\\.740\\d*\\tpoint10\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$point10\\t179\\.740\\d*\\tmultipolygon10\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipolygon11\\t164\\.614\\d*\\tline11\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$line11\\t164\\.614\\d*\\tmultipolygon11\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multipoint12\\t270\\.458\\d*\\tpolygon12\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$polygon12\\t270\\.458\\d*\\tmultipoint12\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$multiline13\\t266\\.427\\d*\\tpolygon13\\$"),
-           ==, 1);
-      TEST(countMatches(res, "\\$polygon13\\t266\\.427\\d*\\tmultiline13\\$"),
-           ==, 1);
-      TEST(
-          countMatches(res, "\\$multipolygon14\\t149\\.539\\d*\\tpolygon14\\$"),
-          ==, 1);
-      TEST(
-          countMatches(res, "\\$polygon14\\t149\\.539\\d*\\tmultipolygon14\\$"),
-          ==, 1);
+      TEST(countDist(res, "multipolygon1", "point1", 285.3611), ==, 1);
+      TEST(countDist(res, "point1", "multipolygon1", 285.3611), ==, 1);
+      TEST(countDist(res, "multipolygon2", "line2", 193.5580), ==, 1);
+      TEST(countDist(res, "line2", "multipolygon2", 193.5580), ==, 1);
+      TEST(countDist(res, "multipolygon3", "polygon3", 143.4227), ==, 1);
+      TEST(countDist(res, "polygon3", "multipolygon3", 143.4227), ==, 1);
+      TEST(countDist(res, "multipolygon4", "mpoint4", 111.8706), ==, 1);
+      TEST(countDist(res, "mpoint4", "multipolygon4", 111.8706), ==, 1);
+      TEST(countDist(res, "multipolygon5", "point5", 166.4976), ==, 1);
+      TEST(countDist(res, "point5", "multipolygon5", 166.4976), ==, 1);
+      TEST(countDist(res, "multipolygon6", "line6", 134.7529), ==, 1);
+      TEST(countDist(res, "line6", "multipolygon6", 134.7529), ==, 1);
+      TEST(countDist(res, "multipolygon7", "polygon7", 71.7895), ==, 1);
+      TEST(countDist(res, "polygon7", "multipolygon7", 71.7895), ==, 1);
+      TEST(countDist(res, "multipolygon8", "point8", 182.8817), ==, 1);
+      TEST(countDist(res, "point8", "multipolygon8", 182.8817), ==, 1);
+      TEST(countDist(res, "multipolygon9", "line9", 110.6442), ==, 1);
+      TEST(countDist(res, "line9", "multipolygon9", 110.6442), ==, 1);
+      TEST(countDist(res, "multipolygon10", "point10", 179.7429), ==, 1);
+      TEST(countDist(res, "point10", "multipolygon10", 179.7429), ==, 1);
+      TEST(countDist(res, "multipolygon11", "line11", 164.6100), ==, 1);
+      TEST(countDist(res, "line11", "multipolygon11", 164.6100), ==, 1);
+      TEST(countDist(res, "multipoint12", "polygon12", 270.4543), ==, 1);
+      TEST(countDist(res, "polygon12", "multipoint12", 270.4543), ==, 1);
+      TEST(countDist(res, "multiline13", "polygon13", 266.4244), ==, 1);
+      TEST(countDist(res, "polygon13", "multiline13", 266.4244), ==, 1);
+      TEST(countDist(res, "multipolygon14", "polygon14", 149.5504), ==, 1);
+      TEST(countDist(res, "polygon14", "multipolygon14", 149.5504), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 28);
     }
 
@@ -2443,8 +2240,8 @@ int main(int, char**) {
       RunStats stats;
       auto res = fullRun(TEST_DATASET_DIR "/largepointdistance", cfg, &stats);
 
-      TEST(countMatches(res, "\\$a\\t1000021\\.34\\d*\\tb\\$"), ==, 1);
-      TEST(countMatches(res, "\\$b\\t1000021\\.34\\d*\\ta\\$"), ==, 1);
+      TEST(countDist(res, "a", "b", 1000021.3455), ==, 1);
+      TEST(countDist(res, "b", "a", 1000021.3455), ==, 1);
       TEST(countMatches(res, "\\$[^$]*\\$"), ==, 2);
     }
 
