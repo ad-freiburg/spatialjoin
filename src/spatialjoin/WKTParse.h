@@ -6,6 +6,7 @@
 #define SPATIALJOINS_WKTPARSE_H_
 
 #include <atomic>
+#include <cmath>
 #include <exception>
 #include <limits>
 #include <mutex>
@@ -127,8 +128,8 @@ class WKTParserBase {
   static util::geo::I32Point projFunc(const util::geo::DPoint& p,
                                       util::geo::CRSType sourceCRS) {
     auto projPoint = projectToWebMerc(p, sourceCRS);
-    return {static_cast<int>(projPoint.getX() * PREC),
-            static_cast<int>(projPoint.getY() * PREC)};
+    return {static_cast<int>(std::lround(projPoint.getX() * PREC)),
+            static_cast<int>(std::lround(projPoint.getY() * PREC))};
   }
 
  protected:

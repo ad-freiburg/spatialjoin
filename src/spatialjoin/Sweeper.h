@@ -250,9 +250,9 @@ class Sweeper {
   util::geo::DE9IMatrix DE9IMCheck(const Line* a, const Area* b,
                                    size_t t) const;
 
-  static std::pair<double, double> getMinMaxLocalScaleFactors(
-      const util::geo::I32Box& boxA, const util::geo::I32Box& boxB,
-      double distanceUpperBound);
+  static double getMaxEuclideanDist(const util::geo::I32Box& boxA,
+                                    const util::geo::I32Box& boxB, double maxD,
+                                    bool euclidean);
 
   void multiOut(size_t t, const std::string& gid, GeomOrigin origin);
   void clearMultis(bool force);
