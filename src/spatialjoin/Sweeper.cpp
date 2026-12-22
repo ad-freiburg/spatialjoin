@@ -2985,53 +2985,19 @@ void Sweeper::log(const std::string& msg) {
 }
 
 // _____________________________________________________________________________
+// web mercator box in meters from a box in internal coordinates
+static util::geo::DBox toWebMerc(const I32Box& b) {
+  return {{b.getLowerLeft().getX() / (PREC * 1.0),
+           b.getLowerLeft().getY() / (PREC * 1.0)},
+          {b.getUpperRight().getX() / (PREC * 1.0),
+           b.getUpperRight().getY() / (PREC * 1.0)}};
+}
+
+// _____________________________________________________________________________
 std::pair<double, double> Sweeper::getMinMaxLocalScaleFactors(
     const I32Box& boxA, const I32Box& boxB, double distanceUpperBound) {
-  auto withinBox = util::geo::extendBox(boxA, boxB);
-
-  // convert distanceUpperBound (meters) to maximum latitude padding (degrees)
-  // we have to "pad" each box by -dy and dy because the distance path could
-  // be within that padded box, and thus the distortions have to be computed
-  // based on that path
-  double dLat =
-      distanceUpperBound / util::geo::MIN_METERS_PER_LAT_RAD * util::geo::IRAD;
-
-  // the lower extrema of the bounding boxes are padded by dLat
-  auto withinLow = util::geo::webMercToLatLng<double>(
-      0.0, withinBox.getLowerLeft().getY() * 1.0 / PREC);
-  auto aLow = util::geo::webMercToLatLng<double>(
-      0.0, boxA.getLowerLeft().getY() * 1.0 / PREC);
-  aLow.setY(aLow.getY() - dLat);
-  auto bLow = util::geo::webMercToLatLng<double>(
-      0.0, boxB.getLowerLeft().getY() * 1.0 / PREC);
-  bLow.setY(bLow.getY() - dLat);
-
-  // the upper extrema of the bounding boxes are padded by dLat
-  auto withinUp = util::geo::webMercToLatLng<double>(
-      0.0, withinBox.getUpperRight().getY() * 1.0 / PREC);
-  auto aUp = util::geo::webMercToLatLng<double>(
-      0.0, boxA.getUpperRight().getY() * 1.0 / PREC);
-  aUp.setY(aUp.getY() + dLat);
-  auto bUp = util::geo::webMercToLatLng<double>(
-      0.0, boxB.getUpperRight().getY() * 1.0 / PREC);
-  bUp.setY(bUp.getY() + dLat);
-
-  double yRangeMin = std::min(
-      90.0 - util::geo::EPSILON,
-      std::max(withinLow.getY() * 1.0, std::max(aLow.getY(), bLow.getY())));
-  double yRangeMax = std::max(
-      -90.0 - util::geo::EPSILON,
-      std::min(withinUp.getY() * 1.0, std::min(aUp.getY(), bUp.getY())));
-
-  double a = cos(yRangeMin * util::geo::RAD);
-  double b = cos(yRangeMax * util::geo::RAD);
-
-  // if we crossed the pole, we encountered a scale factor of 1!
-  if (withinLow.getY() < 0 && withinUp.getY() > 0) {
-    return {std::min(a, b), std::max(1.0, std::max(a, b))};
-  }
-
-  return {std::min(a, b), std::max(a, b)};
+  return util::geo::getMinMaxLocalScaleFactorsWebMerc(
+      toWebMerc(boxA), toWebMerc(boxB), distanceUpperBound);
 }
 
 // _____________________________________________________________________________
@@ -3044,67 +3010,11 @@ double Sweeper::noSearchPadding(double euclideanDistanceUpperBound, double,
 double Sweeper::localSearchPadding(double euclideanDistanceUpperBound,
                                    double distanceUpperBound,
                                    const I32Box& boxA, const I32Box& boxB) {
-  auto minScaleALow =
-      getMinMaxLocalScaleFactors(util::geo::getBoundingBox(boxA.getLowerLeft()),
-                                 boxB, distanceUpperBound)
-          .second;
-  auto minScaleAUp = getMinMaxLocalScaleFactors(
-                         util::geo::getBoundingBox(boxA.getUpperRight()), boxB,
-                         distanceUpperBound)
-                         .second;
-  auto minScaleBLow =
-      getMinMaxLocalScaleFactors(util::geo::getBoundingBox(boxB.getLowerLeft()),
-                                 boxA, distanceUpperBound)
-          .second;
-  auto minScaleBUp = getMinMaxLocalScaleFactors(
-                         util::geo::getBoundingBox(boxB.getUpperRight()), boxA,
-                         distanceUpperBound)
-                         .second;
-
-  double min = std::min(std::min(minScaleALow, minScaleAUp),
-                        std::min(minScaleBLow, minScaleBUp));
-  auto a = getMinMaxLocalScaleFactors(boxA, boxB, distanceUpperBound);
-  double max = a.second;
-
-  double factorNew2 = max / min;
-
-  double minEuclideanXDist = util::geo::distX(boxA, boxB);
-  double minEuclideanYDist = util::geo::distY(boxA, boxB);
-
-  double padding = factorNew2 * euclideanDistanceUpperBound;
-  auto xPadding = (sqrt(std::max(
-      0.0, padding * padding - minEuclideanYDist * minEuclideanYDist)));
-  auto yPadding = (sqrt(std::max(
-      0.0, padding * padding - minEuclideanXDist * minEuclideanXDist)));
-
-  auto paddedA = util::geo::pad(boxA, xPadding, yPadding);
-
-  auto boxBStar = util::geo::intersection(paddedA, boxB);
-
-  double min2 = std::numeric_limits<double>::infinity();
-  double max2 = 0;
-
-  std::vector<I32Point> cornerA = {boxA.getLowerLeft(), boxA.getLowerRight(),
-                                   boxA.getUpperRight(), boxA.getUpperLeft()};
-  std::vector<I32Point> cornerB = {
-      boxBStar.getLowerLeft(), boxBStar.getLowerRight(),
-      boxBStar.getUpperRight(), boxBStar.getUpperLeft()};
-
-  for (size_t i = 0; i < cornerA.size(); i++) {
-    for (size_t j = 0; j < cornerB.size(); j++) {
-      double eucD = util::geo::dist(cornerA[i], cornerB[j]);
-      double mD = meterDist(cornerA[i], cornerB[j],
-                            std::numeric_limits<double>::infinity());
-      if (mD / eucD < min2) min2 = mD / eucD;
-      if (mD / eucD > max2) max2 = mD / eucD;
-    }
-  }
-
-  double factorNew3 = max2 / min2;
-
-  if (factorNew2 < factorNew3) return factorNew2 * euclideanDistanceUpperBound;
-
-  return factorNew3 * euclideanDistanceUpperBound;
+  // the padding scales linearly with the coordinate unit, so we can compute
+  // it in web mercator meters and scale back to internal coordinates
+  return PREC * util::geo::webMercMeterDistLocalSearchPadding<double>(
+                    euclideanDistanceUpperBound / PREC, distanceUpperBound,
+                    toWebMerc(boxA), toWebMerc(boxB));
 }
 
 // _____________________________________________________________________________
