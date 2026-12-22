@@ -2994,10 +2994,12 @@ static util::geo::DBox toWebMerc(const I32Box& b) {
 }
 
 // _____________________________________________________________________________
-std::pair<double, double> Sweeper::getMinMaxLocalScaleFactors(
-    const I32Box& boxA, const I32Box& boxB, double distanceUpperBound) {
-  return util::geo::getMinMaxLocalScaleFactorsWebMerc(
-      toWebMerc(boxA), toWebMerc(boxB), distanceUpperBound);
+double Sweeper::getMaxEuclideanDist(const I32Box& boxA, const I32Box& boxB,
+                                    double maxD, bool euclidean) {
+  if (euclidean) return maxD + 1;
+  return util::geo::webMercMaxEuclideanDist(toWebMerc(boxA), toWebMerc(boxB),
+                                            maxD) *
+         PREC;
 }
 
 // _____________________________________________________________________________
@@ -3033,10 +3035,10 @@ double Sweeper::euclideanDist(const I32Point& p1, const I32Point& p2, double) {
 
 // _____________________________________________________________________________
 double Sweeper::meterDist(const I32Point& p1, const I32Point& p2, double) {
-  return util::geo::haversineWebMerc(
-      DPoint{(p1.getX() * 1.0) / (PREC * 1.0), (p1.getY() * 1.0) / (PREC * 1.0)},
-      DPoint{(p2.getX() * 1.0) / (PREC * 1.0),
-             (p2.getY() * 1.0) / (PREC * 1.0)});
+  return util::geo::haversineWebMerc(DPoint{(p1.getX() * 1.0) / (PREC * 1.0),
+                                            (p1.getY() * 1.0) / (PREC * 1.0)},
+                                     DPoint{(p2.getX() * 1.0) / (PREC * 1.0),
+                                            (p2.getY() * 1.0) / (PREC * 1.0)});
 }
 
 // _____________________________________________________________________________
@@ -3066,12 +3068,8 @@ double Sweeper::distCheck(const I32Point& a, const Point* aMeta, const Area* b,
       maxD, getMaxMultiDist(aMeta->id, aMeta->subId, aOrig, a, b->id, b->subId,
                             bOrig, b->geom.getOuter().rawRing().front().p, t));
 
-  auto scale = euclidean
-                   ? std::pair<double, double>{1, 1}
-                   : getMinMaxLocalScaleFactors(util::geo::getBoundingBox(a),
-                                                b->geom.boundingBox(), maxD);
-
-  double maxEuclideanDist = euclidean ? maxD + 1 : maxD / scale.first * PREC;
+  double maxEuclideanDist = getMaxEuclideanDist(
+      util::geo::getBoundingBox(a), b->geom.boundingBox(), maxD, euclidean);
 
   // no box shared, and a or b is contained in a single cell with at least the
   // search distance to its borders, or no box of b is within the search
@@ -3144,12 +3142,8 @@ double Sweeper::distCheck(const I32Point& a, const Point* aMeta, const Line* b,
       maxD, getMaxMultiDist(aMeta->id, aMeta->subId, aOrig, a, b->id, b->subId,
                             bOrig, b->geom.rawLine().front().p, t));
 
-  auto scale = euclidean
-                   ? std::pair<double, double>{1.0, 1.0}
-                   : getMinMaxLocalScaleFactors(util::geo::getBoundingBox(a),
-                                                b->geom.boundingBox(), maxD);
-
-  double maxEuclideanDist = euclidean ? maxD + 1 : maxD / scale.first * PREC;
+  double maxEuclideanDist = getMaxEuclideanDist(
+      util::geo::getBoundingBox(a), b->geom.boundingBox(), maxD, euclidean);
 
   // no box shared, and a or b is contained in a single cell with at least the
   // search distance to its borders, or no box of b is within the search
@@ -3196,13 +3190,10 @@ util::geo::DE9IMatrix Sweeper::DE9IMCheck(const I32Point& a,
 double Sweeper::distCheck(const I32Point& a, const LineSegment<int32_t>& b,
                           size_t t) {
   const bool euclidean = _cfg.euclideanDist && !_cfg.haversineApprox;
-  double maxD = euclidean ? _cfg.withinDist * PREC : _cfg.withinDist;
   auto ts = TIME();
 
-  auto p2 = projectOn(b.first, a, b.second);
-
-  auto dist = euclidean ? Sweeper::euclideanDist(a, p2, maxD)
-                        : Sweeper::meterDist(a, p2, maxD);
+  auto dist =
+      util::geo::dist(a, b, euclidean ? EUCLIDEAN_DIST_FUNC : METER_DIST_FUNC);
 
   _stats[t].timeFullGeoCheckLinePoint += TOOK(ts);
   _stats[t].fullGeoChecksLinePoint++;
@@ -3245,12 +3236,8 @@ double Sweeper::distCheck(const LineSegment<int32_t>& a, const Line* b,
                             std::numeric_limits<double>::infinity());
   }
 
-  auto scale = euclidean
-                   ? std::pair<double, double>{1.0, 1.0}
-                   : getMinMaxLocalScaleFactors(util::geo::getBoundingBox(a),
-                                                b->geom.boundingBox(), maxD);
-
-  double maxEuclideanDist = euclidean ? maxD + 1 : maxD / scale.first * PREC;
+  double maxEuclideanDist = getMaxEuclideanDist(
+      util::geo::getBoundingBox(a), b->geom.boundingBox(), maxD, euclidean);
 
   // no box shared, and a or b is contained in a single cell with at least the
   // search distance to its borders, or no box of b is within the search
@@ -3311,12 +3298,8 @@ double Sweeper::distCheck(const Line* a, const Line* b, GeomOrigin aOrig,
       getMaxMultiDist(a->id, a->subId, aOrig, a->geom.rawLine().front().p,
                       b->id, b->subId, bOrig, b->geom.rawLine().front().p, t));
 
-  auto scale = euclidean
-                   ? std::pair<double, double>{1.0, 1.0}
-                   : getMinMaxLocalScaleFactors(a->geom.boundingBox(),
-                                                b->geom.boundingBox(), maxD);
-
-  double maxEuclideanDist = euclidean ? maxD + 1 : maxD / scale.first * PREC;
+  double maxEuclideanDist = getMaxEuclideanDist(
+      a->geom.boundingBox(), b->geom.boundingBox(), maxD, euclidean);
 
   // no box shared, and a or b is contained in a single cell with at least the
   // search distance to its borders, or no box of b is within the search
@@ -3366,12 +3349,8 @@ double Sweeper::distCheck(const LineSegment<int32_t>& a, const Area* b,
                             std::numeric_limits<double>::infinity());
   }
 
-  auto scale = euclidean
-                   ? std::pair<double, double>{1.0, 1.0}
-                   : getMinMaxLocalScaleFactors(util::geo::getBoundingBox(a),
-                                                b->geom.boundingBox(), maxD);
-
-  double maxEuclideanDist = euclidean ? maxD + 1 : maxD / scale.first * PREC;
+  double maxEuclideanDist = getMaxEuclideanDist(
+      util::geo::getBoundingBox(a), b->geom.boundingBox(), maxD, euclidean);
 
   // no box shared, and a or b is contained in a single cell with at least the
   // search distance to its borders, or no box of b is within the search
@@ -3430,12 +3409,8 @@ double Sweeper::distCheck(const Line* a, const Area* b, GeomOrigin aOrig,
                             b->id, b->subId, bOrig,
                             b->geom.getOuter().rawRing().front().p, t));
 
-  auto scale = euclidean
-                   ? std::pair<double, double>{1.0, 1.0}
-                   : getMinMaxLocalScaleFactors(a->geom.boundingBox(),
-                                                b->geom.boundingBox(), maxD);
-
-  double maxEuclideanDist = euclidean ? maxD + 1 : maxD / scale.first * PREC;
+  double maxEuclideanDist = getMaxEuclideanDist(
+      a->geom.boundingBox(), b->geom.boundingBox(), maxD, euclidean);
 
   // no box shared, and a or b is contained in a single cell with at least the
   // search distance to its borders, or no box of b is within the search
@@ -3498,12 +3473,8 @@ double Sweeper::distCheck(const Area* a, const Area* b, GeomOrigin aOrig,
                       a->geom.getOuter().rawRing().front().p, b->id, b->subId,
                       bOrig, b->geom.getOuter().rawRing().front().p, t));
 
-  auto scale = euclidean
-                   ? std::pair<double, double>{1.0, 1.0}
-                   : getMinMaxLocalScaleFactors(a->geom.boundingBox(),
-                                                b->geom.boundingBox(), maxD);
-
-  double maxEuclideanDist = euclidean ? maxD + 1 : maxD / scale.first * PREC;
+  double maxEuclideanDist = getMaxEuclideanDist(
+      a->geom.boundingBox(), b->geom.boundingBox(), maxD, euclidean);
 
   // no box shared, and a or b is contained in a single cell with at least the
   // search distance to its borders, or no box of b is within the search
