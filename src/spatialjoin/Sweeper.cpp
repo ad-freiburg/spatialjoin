@@ -220,11 +220,9 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
 
     for (size_t k = i; k < j; k++) {
       const auto& s = subDE9IM[k];
-      if (partnerMulti) {
-        de9im.elementwiseMax(s.m);
-      } else {
-        de9im.uniteRowGeoms(s.m);
-      }
+      if (partnerMulti) de9im.elementwiseMax(s.m);
+      else de9im.uniteRowGeoms(s.m);
+
       // note: the block is sorted by sub, so this is enough for uniquenes
       if (k == i || s.sub != subDE9IM[k - 1].sub) numA[s.m.getDimLeft()]++;
 
@@ -240,11 +238,14 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
                 [](const SubDE9IM& a, const SubDE9IM& b) {
                   return a.partnerSub < b.partnerSub;
                 });
+
       lastCovered = 0;
+
       for (size_t k = i; k < j; k++) {
         const auto& s = subDE9IM[k];
         if (k == i || s.partnerSub != subDE9IM[k - 1].partnerSub)
           numB[s.m.getDimRight()]++;
+
         if (s.m.covers() && s.partnerSub != lastCovered) {
           coveredB++;
           lastCovered = s.partnerSub;
