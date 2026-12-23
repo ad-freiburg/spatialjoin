@@ -120,9 +120,9 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
 
   // collect dist, if requested
   if (_cfg.withinDist >= 0) {
-    std::map<std::string, double> subDistance;
+    std::unordered_map<std::string, double> subDistance;
     for (size_t t = 0; t < _cfg.numThreads + 1; t++) {
-      std::map<std::string, double> cur;
+      std::unordered_map<std::string, double> cur;
       {
         std::unique_lock<std::mutex> lock(_mutsDistance[t]);
         auto i = _subDistance[sideA][t].find(gidA);
@@ -140,14 +140,10 @@ void Sweeper::multiOut(size_t tOut, const std::string& gidA,
       }
 
       // merge the maps to get smallest distances acrsoss multigeoms
-      auto it = subDistance.begin();
       for (const auto& a : cur) {
-        while (it != subDistance.end() && it->first < a.first) it++;
-        if (it != subDistance.end() && it->first == a.first) {
-          if (a.second < it->second) it->second = a.second;
-        } else {
-          it = subDistance.emplace_hint(it, a.first, a.second);
-        }
+        auto it = subDistance.emplace(a.first, a.second);
+        if (!it.second && a.second < it.first->second)
+          it.first->second = a.second;
       }
     }
 
@@ -1004,22 +1000,12 @@ void Sweeper::writeDist(size_t t, const std::string& a, size_t aSub,
       std::unique_lock<std::mutex> lock(_mutsDistance[t]);
 
       if (bSub > 0) {
-        auto& m = _subDistance[bOrig.side][t][b];
-        auto i = m.lower_bound(a);
-        if (i == m.end() || i->first != a) {
-          m.emplace_hint(i, a, dist);
-        } else if (dist < i->second) {
-          i->second = dist;
-        }
+        auto i = _subDistance[bOrig.side][t][b].emplace(a, dist);
+        if (!i.second && dist < i.first->second) i.first->second = dist;
       }
       if (aSub > 0) {
-        auto& m = _subDistance[aOrig.side][t][a];
-        auto i = m.lower_bound(b);
-        if (i == m.end() || i->first != b) {
-          m.emplace_hint(i, b, dist);
-        } else if (dist < i->second) {
-          i->second = dist;
-        }
+        auto i = _subDistance[aOrig.side][t][a].emplace(b, dist);
+        if (!i.second && dist < i.first->second) i.first->second = dist;
       }
     } else {
       uint64_t distBits;

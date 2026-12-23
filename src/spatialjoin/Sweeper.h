@@ -349,7 +349,8 @@ class Sweeper {
 
   mutable std::vector<Stats> _stats;
 
-  std::vector<std::unordered_map<std::string, std::map<std::string, double>>>
+  std::vector<
+      std::unordered_map<std::string, std::unordered_map<std::string, double>>>
       _subDistance[2];
   std::vector<std::unordered_map<std::string, std::vector<SubDE9IM>>>
       _subDE9IM[2];
