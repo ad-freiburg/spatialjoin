@@ -143,7 +143,7 @@ typedef std::priority_queue<MultiEventPos, std::vector<MultiEventPos>,
 
 struct SubDE9IM {
   std::string partner;
-  util::geo::DE9IMatrixDim m;
+  util::geo::DE9IMatrix m;
   uint32_t sub, partnerSub;
 
   bool operator<(const SubDE9IM& b) const {
@@ -243,25 +243,25 @@ class Sweeper {
                          const std::string& idB, size_t bSub, GeomOrigin bOrig,
                          const util::geo::I32Point& leftBPoint, size_t t);
 
-  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::I32Point& a,
+  util::geo::DE9IMatrix DE9IMCheck(const util::geo::I32Point& a,
                                       const Area* b, size_t t) const;
-  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::I32Point& a,
+  util::geo::DE9IMatrix DE9IMCheck(const util::geo::I32Point& a,
                                       const Line* b, size_t t) const;
-  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::I32Point& a,
+  util::geo::DE9IMatrix DE9IMCheck(const util::geo::I32Point& a,
                                       const util::geo::LineSegment<int32_t>& b,
                                       size_t t) const;
-  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
+  util::geo::DE9IMatrix DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
                                       const util::geo::LineSegment<int32_t>& b,
                                       size_t t) const;
-  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
+  util::geo::DE9IMatrix DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
                                       const Line* b, size_t t) const;
-  util::geo::DE9IMatrixDim DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
+  util::geo::DE9IMatrix DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
                                       const Area* b, size_t t) const;
-  util::geo::DE9IMatrixDim DE9IMCheck(const Line* a, const Line* b,
+  util::geo::DE9IMatrix DE9IMCheck(const Line* a, const Line* b,
                                       size_t t) const;
-  util::geo::DE9IMatrixDim DE9IMCheck(const Area* a, const Area* b,
+  util::geo::DE9IMatrix DE9IMCheck(const Area* a, const Area* b,
                                       size_t t) const;
-  util::geo::DE9IMatrixDim DE9IMCheck(const Line* a, const Area* b,
+  util::geo::DE9IMatrix DE9IMCheck(const Line* a, const Area* b,
                                       size_t t) const;
 
   static double getMaxEuclideanDist(const util::geo::I32Box& boxA,
@@ -273,10 +273,10 @@ class Sweeper {
 
   void writeRel(size_t t, const std::string& a, bool aSide,
                 const std::string& b, bool bSide, const uint64_t pred);
-  void countRel(size_t t, const util::geo::DE9IMatrixDim& de9im);
+  void countRel(size_t t, const util::geo::DE9IMatrix& de9im);
   void writeDE9IM(size_t t, const std::string& a, size_t aSub, GeomOrigin aOrig,
                   const std::string& b, size_t bSub, GeomOrigin bOrig,
-                  util::geo::DE9IMatrixDim de9im, bool expandB = true,
+                  util::geo::DE9IMatrix de9im, bool expandB = true,
                   bool selfExp = false);
   void writeDist(size_t t, const std::string& a, size_t aSub, GeomOrigin aOrig,
                  const std::string& b, size_t bSub, GeomOrigin bOrig,

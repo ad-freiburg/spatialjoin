@@ -375,7 +375,7 @@ class OutputWriter {
 
   void writeRelCbDE9IM(size_t t, const char* a, size_t an, const char* b,
                        size_t bn, uint64_t pred) {
-    const util::geo::DE9IMatrixDim de9im(static_cast<uint32_t>(pred));
+    const util::geo::DE9IMatrix de9im(static_cast<uint32_t>(pred));
     const std::string predStr = "\t" + de9im.toString() + "\t";
     writeRelCb(t, a, an, b, bn, predStr.c_str(), predStr.size());
   }
@@ -383,7 +383,7 @@ class OutputWriter {
   void writeRelCbRelations(size_t t, const char* a, size_t an, const char* b,
                            size_t bn, uint64_t pred,
                            const SpatialJoinCfg& cfg) {
-    const util::geo::DE9IMatrixDim de9im(static_cast<uint32_t>(pred));
+    const util::geo::DE9IMatrix de9im(static_cast<uint32_t>(pred));
     if (de9im.intersects()) {
       writeRelCb(t, a, an, b, bn, cfg.sepIsect.c_str(), cfg.sepIsect.size());
     }
