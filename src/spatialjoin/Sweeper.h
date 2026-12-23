@@ -4,23 +4,15 @@
 #ifndef SPATIALJOINS_SWEEPER_H_
 #define SPATIALJOINS_SWEEPER_H_
 
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <algorithm>
+#include <array>
 #include <atomic>
-#include <condition_variable>
 #include <exception>
-#include <functional>
 #include <mutex>
 #include <queue>
 #include <stdexcept>
-#include <thread>
 #include <unordered_map>
-#include <unordered_set>
+#include <vector>
 
 #include "GeometryCache.h"
 #include "GeometryStore.h"
@@ -30,25 +22,28 @@
 #include "util/geo/Geo.h"
 #include "util/geo/IntervalIdx.h"
 
-#ifndef POSIX_FADV_SEQUENTIAL
-#define POSIX_FADV_SEQUENTIAL 2
-#endif
-
 namespace sj {
 
 const static size_t PREFETCH_WINDOW = 128;
 
 struct SweepVal {
-  SweepVal(size_t id) : id(id), side(false), storeId(0) {}
+  SweepVal(size_t id)
+      : id(id), side(false), storeId(0), nonSelfIsectMultiMember(false) {}
   SweepVal(size_t id, util::geo::I32Box b45, util::geo::I32Point point,
-           util::geo::I32Point point2, bool side, uint8_t storeId)
+           util::geo::I32Point point2, bool side, uint8_t storeId,
+           bool nonSelfIsectMultiMember)
       : id(id),
         b45(b45),
         point(point),
         point2(point2),
         side(side),
-        storeId(storeId) {}
-  SweepVal() : id(typedId(0, POLYGON)), side(false), storeId(0) {}
+        storeId(storeId),
+        nonSelfIsectMultiMember(nonSelfIsectMultiMember) {}
+  SweepVal()
+      : id(typedId(0, POLYGON)),
+        side(false),
+        storeId(0),
+        nonSelfIsectMultiMember(false) {}
   size_t id;  // typed ID, see typedId()
   util::geo::I32Box b45;
   util::geo::I32Point point, point2;
@@ -56,6 +51,7 @@ struct SweepVal {
   bool side;
   // the store the geometry is stored in, see GeometryCache::addStore()
   uint8_t storeId;
+  bool nonSelfIsectMultiMember;
 
   size_t getId() const { return untypedId(id); }
   GeomType getType() const { return idType(id); }
@@ -65,6 +61,7 @@ struct SweepVal {
 struct GeomOrigin {
   bool side;
   uint8_t storeId;
+  bool nonSelfIsectMultiMember;
 };
 
 struct JobVal {
@@ -73,26 +70,34 @@ struct JobVal {
   int32_t val;
   bool side;
   uint8_t storeId;
+  bool nonSelfIsectMultiMember;
 
-  JobVal() : id(typedId(0, POLYGON)), val(0), side(false), storeId(0) {}
+  JobVal()
+      : id(typedId(0, POLYGON)),
+        val(0),
+        side(false),
+        storeId(0),
+        nonSelfIsectMultiMember(false) {}
   JobVal(const BoxVal& bv, bool side)
       : id(bv.id()),
         point(bv.point()),
         point2(bv.otherPoint()),
         val(bv.val()),
         side(side),
-        storeId(bv.storeId()){};
+        storeId(bv.storeId()),
+        nonSelfIsectMultiMember(bv.nonSelfIsectMultiMember()){};
   JobVal(const SweepVal& sv)
       : id(sv.id),
         point(sv.point),
         point2(sv.point2),
         val(0),
         side(sv.side),
-        storeId(sv.storeId){};
+        storeId(sv.storeId),
+        nonSelfIsectMultiMember(sv.nonSelfIsectMultiMember){};
 
   size_t getId() const { return untypedId(id); }
   GeomType getType() const { return idType(id); }
-  GeomOrigin origin() const { return {side, storeId}; }
+  GeomOrigin origin() const { return {side, storeId, nonSelfIsectMultiMember}; }
 };
 
 inline bool operator==(const JobVal& a, const JobVal& b) {
@@ -119,9 +124,6 @@ inline bool operator==(const Job& a, const Job& b) {
 
 typedef std::vector<Job> JobBatch;
 
-// intersects, contains, covers, touches, crosses / overlaps
-typedef std::tuple<bool, bool, bool, bool, bool> GeomCheckRes;
-
 // a position in the sweep events of the multi geometries merged in during the
 // sweep, as (slot of the multi geometry, position of the event)
 typedef std::pair<size_t, size_t> MultiEventPos;
@@ -138,6 +140,17 @@ struct MultiEventCmp {
 typedef std::priority_queue<MultiEventPos, std::vector<MultiEventPos>,
                             MultiEventCmp>
     MultiEventQueue;
+
+struct SubDE9IM {
+  std::string partner;
+  util::geo::DE9IMatrix m;
+  uint32_t sub, partnerSub;
+
+  bool operator<(const SubDE9IM& b) const {
+    int c = partner.compare(b.partner);
+    return c < 0 || (c == 0 && sub < b.sub);
+  }
+};
 
 class Sweeper {
  public:
@@ -163,14 +176,15 @@ class Sweeper {
 
  private:
   // metadata of the multi geometries, available after their multi-IN event
-  size_t subSize(const std::string& gid, bool side) const {
+
+  std::array<size_t, 3> subDims(const std::string& gid, bool side) const {
     SharedLock lock(_multiMetaMtx);
-    return _subSizes[side].at(gid);
+    return _subDims[side].at(gid);
   }
 
   bool isMulti(const std::string& gid, bool side) const {
     SharedLock lock(_multiMetaMtx);
-    return _subSizes[side].find(gid) != _subSizes[side].end();
+    return _subDims[side].find(gid) != _subDims[side].end();
   }
 
   util::geo::I32Point multiRightPoint(const std::string& gid, bool side) const {
@@ -257,21 +271,9 @@ class Sweeper {
   void multiOut(size_t t, const std::string& gid, GeomOrigin origin);
   void clearMultis(bool force);
 
-  void writeIntersect(size_t t, const std::string& a, size_t aSub,
-                      GeomOrigin aOrig, const std::string& b, size_t bSub,
-                      GeomOrigin bOrig, bool expandB = true,
-                      bool selfExp = false);
   void writeRel(size_t t, const std::string& a, bool aSide,
-                const std::string& b, bool bSide, const std::string& pred);
-  void writeContains(size_t t, const std::string& a, size_t aSub,
-                     GeomOrigin aOrig, const std::string& b, size_t bSub,
-                     GeomOrigin bOrig, bool expandB = true);
-  void writeCovers(size_t t, const std::string& a, size_t aSub,
-                   GeomOrigin aOrig, const std::string& b, size_t bSub,
-                   GeomOrigin bOrig, bool expandB = true);
-  void writeEquals(size_t t, const std::string& a, size_t aSub,
-                   GeomOrigin aOrig, const std::string& b, size_t bSub,
-                   GeomOrigin bOrig, bool expandB = true, bool selfExp = false);
+                const std::string& b, bool bSide, const uint64_t pred);
+  void countRel(size_t t, const util::geo::DE9IMatrix& de9im);
   void writeDE9IM(size_t t, const std::string& a, size_t aSub, GeomOrigin aOrig,
                   const std::string& b, size_t bSub, GeomOrigin bOrig,
                   util::geo::DE9IMatrix de9im, bool expandB = true,
@@ -279,32 +281,7 @@ class Sweeper {
   void writeDist(size_t t, const std::string& a, size_t aSub, GeomOrigin aOrig,
                  const std::string& b, size_t bSub, GeomOrigin bOrig,
                  double dist, bool expandB = true, bool selfExp = false);
-  void writeTouches(size_t t, const std::string& a, size_t aSub,
-                    GeomOrigin aOrig, const std::string& b, size_t bSub,
-                    GeomOrigin bOrig, bool expandB = true);
-  void writeNotTouches(size_t t, const std::string& a, size_t aSub,
-                       GeomOrigin aOrig, const std::string& b, size_t bSub,
-                       GeomOrigin bOrig, bool expandB = true);
 
-  void writeOverlaps(size_t t, const std::string& a, size_t aSub,
-                     GeomOrigin aOrig, const std::string& b, size_t bSub,
-                     GeomOrigin bOrig, bool expandB = true);
-  void writeNotOverlaps(size_t t, const std::string& a, size_t aSub,
-                        GeomOrigin aOrig, const std::string& b, size_t bSub,
-                        GeomOrigin bOrig, bool expandB = true,
-                        bool expandRefs = true);
-
-  void writeCrosses(size_t t, const std::string& a, size_t aSub,
-                    GeomOrigin aOrig, const std::string& b, size_t bSub,
-                    GeomOrigin bOrig, bool expandB = true);
-  void writeNotCrosses(size_t t, const std::string& a, size_t aSub,
-                       GeomOrigin aOrig, const std::string& b, size_t bSub,
-                       GeomOrigin bOrig, bool expandB = true);
-  void writeCrossesOneWay(size_t t, const std::string& a, size_t aSub,
-                          GeomOrigin aOrig, const std::string& b, size_t bSub,
-                          GeomOrigin bOrig, bool expandB = true);
-
-  void doCheck(JobVal cur, JobVal sv, size_t t);
   void doDistCheck(JobVal cur, JobVal sv, size_t t);
   void doDE9IMCheck(JobVal cur, JobVal sv, size_t t);
   // the self check of the referenced geometry of self check event cur
@@ -314,11 +291,6 @@ class Sweeper {
   void processQueue(size_t t);
 
   void prefetch(const Job& job, const Job* prev) const;
-
-  bool notOverlaps(const std::string& a, bool aSide, const std::string& b);
-  bool coversAll(const std::string& a, const std::string& b, bool bSide);
-  bool notTouches(const std::string& a, bool aSide, const std::string& b);
-  bool notCrosses(const std::string& a, bool aSide, const std::string& b);
 
   std::shared_ptr<sj::Point> getPoint(const JobVal& j, size_t t) const;
   static bool isPoint(GeomType gt) { return gt == POINT || gt == FOLDED_POINT; }
@@ -377,32 +349,11 @@ class Sweeper {
 
   mutable std::vector<Stats> _stats;
 
-  std::vector<std::unordered_map<std::string, std::map<std::string, double>>>
+  std::vector<
+      std::unordered_map<std::string, std::unordered_map<std::string, double>>>
       _subDistance[2];
-  std::vector<std::unordered_map<std::string,
-                                 std::map<std::string, util::geo::DE9IMatrix>>>
+  std::vector<std::unordered_map<std::string, std::vector<SubDE9IM>>>
       _subDE9IM[2];
-  std::vector<
-      std::unordered_map<std::string, std::map<std::string, std::set<size_t>>>>
-      _subContains[2];
-  std::vector<
-      std::unordered_map<std::string, std::map<std::string, std::set<size_t>>>>
-      _subCovered[2];
-  std::vector<
-      std::unordered_map<std::string, std::map<std::string, std::set<size_t>>>>
-      _subEquals[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subTouches[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subNotTouches[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subCrosses[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subNotCrosses[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subOverlaps[2];
-  std::vector<std::unordered_map<std::string, std::set<std::string>>>
-      _subNotOverlaps[2];
 
   // multi geometries whose OUT event has been processed, with their side
   std::queue<std::pair<BoxVal, bool>> _finishedMultis;
@@ -411,7 +362,7 @@ class Sweeper {
   // processed, keyed by their store and their offset in its multi store
   std::map<std::pair<uint8_t, size_t>, std::string> _openMultiIDs[2];
 
-  std::unordered_map<std::string, size_t> _subSizes[2];
+  std::unordered_map<std::string, std::array<size_t, 3>> _subDims[2];
   std::unordered_map<std::string, util::geo::I32Point> _multiRightPoint[2];
   mutable SharedMutex _multiMetaMtx;
 
@@ -419,15 +370,6 @@ class Sweeper {
 
   util::JobQueue<JobBatch> _jobs;
 
-  std::vector<std::mutex> _mutsEquals;
-  std::vector<std::mutex> _mutsCovers;
-  std::vector<std::mutex> _mutsContains;
-  std::vector<std::mutex> _mutsTouches;
-  std::vector<std::mutex> _mutsNotTouches;
-  std::vector<std::mutex> _mutsCrosses;
-  std::vector<std::mutex> _mutsNotCrosses;
-  std::vector<std::mutex> _mutsOverlaps;
-  std::vector<std::mutex> _mutsNotOverlaps;
   std::vector<std::mutex> _mutsDistance;
   std::vector<std::mutex> _mutsDE9IM;
 

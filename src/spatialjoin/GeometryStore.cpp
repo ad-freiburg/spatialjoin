@@ -146,6 +146,12 @@ std::pair<size_t, sj::MultiGeom> sj::TypedGeometryStore<sj::MultiGeom>::decode(
   // sweep events
   estSize += readBoxVals(str, ret.events);
 
+  if (str.remaining()) {
+    uint8_t flags = 0;
+    str.read(reinterpret_cast<char*>(&flags), sizeof(uint8_t));
+    ret.notSelfIntersecting = flags & MULTI_NOT_SELF_INTERSECTING;
+  }
+
   return {estSize, std::move(ret)};
 }
 
@@ -303,6 +309,11 @@ size_t sj::TypedGeometryStore<sj::MultiGeom>::writeTo(const sj::MultiGeom& val,
         std::to_string(std::numeric_limits<uint32_t>::max()) + " sweep events");
   }
   ret += writeBoxVals(val.events, str);
+
+  // flags
+  uint8_t flags = val.notSelfIntersecting ? MULTI_NOT_SELF_INTERSECTING : 0;
+  str.write(reinterpret_cast<const char*>(&flags), sizeof(uint8_t));
+  ret += sizeof(uint8_t);
 
   return ret;
 }
@@ -663,8 +674,7 @@ void sj::TypedGeometryStore<W>::flush() {
     _geomsF.close();
 
     if (!_geomsF) {
-      throw std::runtime_error("Could not write geometry store file " +
-                               _fName);
+      throw std::runtime_error("Could not write geometry store file " + _fName);
     }
   }
 
@@ -761,8 +771,7 @@ size_t sj::TypedGeometryStore<W>::readPoly(
     estSize += sizeof(double);
 
     estSize += sizeof(uint32_t);
-    estSize +=
-        readXSortedTuples(str, ret.getInners()[j].rawRing());
+    estSize += readXSortedTuples(str, ret.getInners()[j].rawRing());
     if (ret.getInners()[j].rawRing().size()) {
       ret.getInners()[j].setBoundingBox(ret.getInnerBoxes()[j]);
     }
@@ -1038,8 +1047,7 @@ size_t sj::TypedGeometryStore<W>::writeXSortedTuples(
       inEvents[t.p.getX()] = i;
     }
 
-    util::protobuf::writeVarUInt(static_cast<uint64_t>(t.p.getX() - x) << 1,
-                                 c);
+    util::protobuf::writeVarUInt(static_cast<uint64_t>(t.p.getX() - x) << 1, c);
     util::protobuf::writeVarInt(t.p.getY() - y, c);
     util::protobuf::writeVarInt(
         static_cast<int64_t>(t.other.getX()) - t.p.getX(), c);
@@ -1160,8 +1168,8 @@ size_t sj::TypedGeometryStore<W>::readBoxIds(RecordReader& str,
     // contained or only intersecting for polys)
     uint64_t head = str.readVarUInt();
     uint64_t zz = head >> 1;
-    int64_t abs = prev + (static_cast<int64_t>(zz >> 1) ^
-                          -static_cast<int64_t>(zz & 1));
+    int64_t abs =
+        prev + (static_cast<int64_t>(zz >> 1) ^ -static_cast<int64_t>(zz & 1));
 
     if (abs > std::numeric_limits<int32_t>::max() || abs < 0) {
       throw std::runtime_error("Corrupt geometry store");
@@ -1343,9 +1351,8 @@ size_t sj::TypedGeometryStore<W>::writeBoxVals(const std::vector<BoxVal>& vals,
     util::protobuf::writeVarInt(b.loY(), c);
     util::protobuf::writeVarInt(static_cast<int64_t>(b.upY()) - b.loY(), c);
 
-    util::protobuf::writeVarUInt((static_cast<uint64_t>(b.storeId()) << 1) |
-                                     b.out(),
-                                 c);
+    util::protobuf::writeVarUInt(
+        (static_cast<uint64_t>(b.storeId()) << 1) | b.out(), c);
 
     util::protobuf::writeVarInt(b.point().getX(), c);
     util::protobuf::writeVarInt(b.point().getY(), c);
@@ -1448,8 +1455,7 @@ sj::GeomType sj::TypedGeometryStore<sj::MultiGeom>::geomType() {
 
 // _____________________________________________________________________________
 template <typename G>
-bool GeometryStore::intersectsFilterBox(
-    const std::vector<G>& members) const {
+bool GeometryStore::intersectsFilterBox(const std::vector<G>& members) const {
   for (const auto& m : members) {
     if (util::geo::intersects(
             getPaddedBoundingBox(util::geo::getBoundingBox(m)), _filterBox))
@@ -1471,14 +1477,11 @@ bool GeometryStore::intersectsFilterBox(const I32Collection& col) const {
       return true;
     if (a.getType() == 2 && in(util::geo::getBoundingBox(a.getPolygon())))
       return true;
-    if (a.getType() == 3 && intersectsFilterBox(a.getMultiLine()))
-      return true;
+    if (a.getType() == 3 && intersectsFilterBox(a.getMultiLine())) return true;
     if (a.getType() == 4 && intersectsFilterBox(a.getMultiPolygon()))
       return true;
-    if (a.getType() == 5 && intersectsFilterBox(a.getCollection()))
-      return true;
-    if (a.getType() == 6 && intersectsFilterBox(a.getMultiPoint()))
-      return true;
+    if (a.getType() == 5 && intersectsFilterBox(a.getCollection())) return true;
+    if (a.getType() == 6 && intersectsFilterBox(a.getMultiPoint())) return true;
   }
   return false;
 }
@@ -1493,7 +1496,8 @@ I32Box GeometryStore::add(const I32MultiPolygon& a, const std::string& gid,
 
   WriteBatch members;
   auto box = add(a, gid, 1, members);
-  addMulti(std::move(members), box, gid, batch);
+  addMulti(std::move(members), box, gid, batch,
+           !util::geo::XSortedCollection<int32_t>(a).selfIntersects());
   return box;
 }
 
@@ -1507,7 +1511,8 @@ I32Box GeometryStore::add(const I32MultiLine& a, const std::string& gid,
 
   WriteBatch members;
   auto box = add(a, gid, 1, members);
-  addMulti(std::move(members), box, gid, batch);
+  addMulti(std::move(members), box, gid, batch,
+           !util::geo::XSortedCollection<int32_t>(a).selfIntersects());
   return box;
 }
 
@@ -1521,7 +1526,8 @@ I32Box GeometryStore::add(const I32MultiPoint& a, const std::string& gid,
 
   WriteBatch members;
   auto box = add(a, gid, 1, members);
-  addMulti(std::move(members), box, gid, batch);
+  addMulti(std::move(members), box, gid, batch,
+           !util::geo::XSortedCollection<int32_t>(a).selfIntersects());
   return box;
 }
 
@@ -1875,10 +1881,14 @@ I32Box GeometryStore::add(const I32Point& point, const std::string& gid,
 
 // _____________________________________________________________________________
 void GeometryStore::addMulti(WriteBatch&& members, const I32Box& box,
-                             const std::string& gid, WriteBatch& batch) const {
+                             const std::string& gid, WriteBatch& batch,
+                             bool notSelfIntersecting) const {
   if (members.size() == 0) return;
 
-  batch.multiGeoms.push_back({gid, 0, box, std::move(members)});
+  notSelfIntersecting = notSelfIntersecting && members.size() > 1;
+
+  batch.multiGeoms.push_back(
+      {gid, 0, box, std::move(members), notSelfIntersecting});
 }
 
 // _____________________________________________________________________________
@@ -1992,7 +2002,9 @@ void GeometryStore::addBatch(WriteBatch& cands, size_t t,
   multiGeoms.reserve(cands.multiGeoms.size());
 
   for (const auto& multi : cands.multiGeoms) {
-    MultiGeom multiGeom{multi.gid, {}};
+    MultiGeom multiGeom;
+    multiGeom.id = multi.gid;
+    multiGeom.notSelfIntersecting = multi.notSelfIntersecting;
     multiGeom.events.reserve(2 * multi.members.size());
 
     for (const auto* members :

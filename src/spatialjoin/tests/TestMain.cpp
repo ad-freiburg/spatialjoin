@@ -58,11 +58,23 @@ std::string fullRun(const std::vector<std::string>& files,
 
   {
     sj::OutputWriter outWriter(cfg.numThreads, "$", "$\n", ".resTmp", ".");
-    cfg.writeRelCb = [&outWriter](size_t t, const char* a, size_t an,
-                                  const char* b, size_t bn, const char* pred,
-                                  size_t predn) {
-      outWriter.writeRelCb(t, a, an, b, bn, pred, predn);
-    };
+    if (cfg.withinDist >= 0) {
+      cfg.writeRelCb = [&outWriter](size_t t, const char* a, size_t an,
+                                    const char* b, size_t bn, uint64_t pred) {
+        outWriter.writeRelCbDist(t, a, an, b, bn, pred);
+      };
+    } else if (cfg.computeDE9IM) {
+      cfg.writeRelCb = [&outWriter](size_t t, const char* a, size_t an,
+                                    const char* b, size_t bn, uint64_t pred) {
+        outWriter.writeRelCbDE9IM(t, a, an, b, bn, pred);
+      };
+    } else {
+      cfg.writeRelCb = [&outWriter, &cfg](size_t t, const char* a, size_t an,
+                                          const char* b, size_t bn,
+                                          uint64_t pred) {
+        outWriter.writeRelCbRelations(t, a, an, b, bn, pred, cfg);
+      };
+    }
     GeometryCache geomCache(cfg);
 
     std::vector<std::unique_ptr<sj::GeometryStore>> geomStores;
@@ -1146,8 +1158,8 @@ int main(int, char**) {
       TEST(res.find("$17 crosses 22$") == std::string::npos);
       TEST(res.find("$22 crosses 17$") == std::string::npos);
 
-      TEST(res.find("$17 overlaps 22$") == std::string::npos);
-      TEST(res.find("$22 overlaps 17$") == std::string::npos);
+      TEST(res.find("$17 overlaps 22$") != std::string::npos);
+      TEST(res.find("$22 overlaps 17$") != std::string::npos);
 
       TEST(res.find("$24 covers 25$") != std::string::npos);
 
@@ -1247,8 +1259,8 @@ int main(int, char**) {
       TEST(res.find("$17 crosses 22$") == std::string::npos);
       TEST(res.find("$22 crosses 17$") == std::string::npos);
 
-      TEST(res.find("$17 overlaps 22$") == std::string::npos);
-      TEST(res.find("$22 overlaps 17$") == std::string::npos);
+      TEST(res.find("$17 overlaps 22$") != std::string::npos);
+      TEST(res.find("$22 overlaps 17$") != std::string::npos);
 
       TEST(res.find("$24 covers 25$") != std::string::npos);
 
@@ -1494,6 +1506,42 @@ int main(int, char**) {
       TEST(res.find("$big overlaps sub$") == std::string::npos);
       TEST(res.find("$multi overlaps big$") != std::string::npos);
       TEST(res.find("$big overlaps multi$") != std::string::npos);
+    }
+
+    {
+      RunStats stats;
+      auto res =
+          fullRun(TEST_DATASET_DIR "/multitouchingmembers", cfg, &stats);
+
+      TEST(res.find("$a equals b$") != std::string::npos);
+      TEST(res.find("$b equals a$") != std::string::npos);
+      TEST(res.find("$a covers b$") != std::string::npos);
+      TEST(res.find("$b covers a$") != std::string::npos);
+      TEST(res.find("$a contains b$") != std::string::npos);
+      TEST(res.find("$b contains a$") != std::string::npos);
+      TEST(res.find("$a overlaps b$") == std::string::npos);
+      TEST(res.find("$b overlaps a$") == std::string::npos);
+
+      TEST(res.find("$a covers line$") != std::string::npos);
+      TEST(res.find("$a contains line$") != std::string::npos);
+      TEST(res.find("$b covers line$") != std::string::npos);
+      TEST(res.find("$b contains line$") != std::string::npos);
+      TEST(res.find("$a crosses line$") == std::string::npos);
+      TEST(res.find("$line crosses a$") == std::string::npos);
+      TEST(res.find("$b crosses line$") == std::string::npos);
+      TEST(res.find("$line crosses b$") == std::string::npos);
+    }
+
+    {
+      RunStats stats;
+      auto res =
+          fullRun(TEST_DATASET_DIR "/multioverlappingmembers", cfg, &stats);
+
+      auto rels = sortedRels(res);
+      TEST(countMatches(res, "\\$a contains p\\$"), ==, 1);
+      TEST(countMatches(res, "\\$a contains l\\$"), ==, 1);
+      TEST(countMatches(res, "\\$a contains small\\$"), ==, 1);
+      TEST(countMatches(res, "\\$a covers small\\$"), ==, 1);
     }
   }
 

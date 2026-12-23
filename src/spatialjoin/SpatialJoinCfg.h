@@ -38,9 +38,9 @@ struct SpatialJoinCfg {
   bool euclideanDist = false;
   bool haversineApprox = false;
   bool computeDE9IM = false;
-  util::geo::DE9IMFilter de9imFilter;
+  util::geo::DE9IMMultiFilter de9imFilter{util::geo::FANY};
   std::function<void(size_t t, const char* a, size_t an, const char* b,
-                     size_t bn, const char* pred, size_t predn)>
+                     size_t bn, const uint64_t pred)>
       writeRelCb;
   std::function<void(const std::string&)> logCb;
   std::function<void(const std::string&)> statsCb;

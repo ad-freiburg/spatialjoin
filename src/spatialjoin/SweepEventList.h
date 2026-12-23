@@ -96,7 +96,7 @@ class BoxVal {
         _upY(upY),
         _val(val),
         _point(point),
-        _out(out),
+        _flags(out),
         _storeId(storeId),
         _numAnchors(0),
         _ext{0, 0, 0, 0} {}
@@ -130,10 +130,16 @@ class BoxVal {
   }
 
   // whether this is an OUT event
-  bool out() const { return _out; }
+  bool out() const { return _flags & 1; }
 
   // whether this is an IN event
-  bool in() const { return !_out; }
+  bool in() const { return !out(); }
+
+  // whether this is the event of a member of a non-self-isect multi geom
+  bool nonSelfIsectMultiMember() const { return _flags & 2; }
+  void setNonSelfIsectMultiMember(bool nonSelfIsectMultiMember) {
+    _flags = out() | (nonSelfIsectMultiMember << 1);
+  }
 
   // the store the geometry is in
   uint8_t storeId() const { return _storeId; }
@@ -228,7 +234,7 @@ class BoxVal {
   int32_t _val;
   util::geo::I32Point _point;
 
-  bool _out;
+  uint8_t _flags;  // bit 0: out, bot 1: member of non-self-isect multi
   uint8_t _storeId;
   uint16_t _numAnchors;
 
