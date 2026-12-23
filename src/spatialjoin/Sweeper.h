@@ -243,26 +243,26 @@ class Sweeper {
                          const std::string& idB, size_t bSub, GeomOrigin bOrig,
                          const util::geo::I32Point& leftBPoint, size_t t);
 
+  util::geo::DE9IMatrix DE9IMCheck(const util::geo::I32Point& a, const Area* b,
+                                   size_t t) const;
+  util::geo::DE9IMatrix DE9IMCheck(const util::geo::I32Point& a, const Line* b,
+                                   size_t t) const;
   util::geo::DE9IMatrix DE9IMCheck(const util::geo::I32Point& a,
-                                      const Area* b, size_t t) const;
-  util::geo::DE9IMatrix DE9IMCheck(const util::geo::I32Point& a,
-                                      const Line* b, size_t t) const;
-  util::geo::DE9IMatrix DE9IMCheck(const util::geo::I32Point& a,
-                                      const util::geo::LineSegment<int32_t>& b,
-                                      size_t t) const;
+                                   const util::geo::LineSegment<int32_t>& b,
+                                   size_t t) const;
   util::geo::DE9IMatrix DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
-                                      const util::geo::LineSegment<int32_t>& b,
-                                      size_t t) const;
+                                   const util::geo::LineSegment<int32_t>& b,
+                                   size_t t) const;
   util::geo::DE9IMatrix DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
-                                      const Line* b, size_t t) const;
+                                   const Line* b, size_t t) const;
   util::geo::DE9IMatrix DE9IMCheck(const util::geo::LineSegment<int32_t>& a,
-                                      const Area* b, size_t t) const;
+                                   const Area* b, size_t t) const;
   util::geo::DE9IMatrix DE9IMCheck(const Line* a, const Line* b,
-                                      size_t t) const;
+                                   size_t t) const;
   util::geo::DE9IMatrix DE9IMCheck(const Area* a, const Area* b,
-                                      size_t t) const;
+                                   size_t t) const;
   util::geo::DE9IMatrix DE9IMCheck(const Line* a, const Area* b,
-                                      size_t t) const;
+                                   size_t t) const;
 
   static double getMaxEuclideanDist(const util::geo::I32Box& boxA,
                                     const util::geo::I32Box& boxB, double maxD,

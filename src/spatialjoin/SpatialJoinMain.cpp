@@ -166,7 +166,7 @@ int main(int argc, char** argv) {
   size_t numCacheBuckets = DEFAULT_CFG.numCacheBuckets;
   size_t geomCacheMaxSizeBytes = DEFAULT_CACHE_SIZE;
   size_t geomCacheMaxNumElements = DEFAULT_CACHE_NUM_ELEMENTS;
-  DE9IMFilter de9imFilter = DEFAULT_CFG.de9imFilter;
+  auto de9imFilter = DEFAULT_CFG.de9imFilter;
 
   std::vector<std::string> inputFiles;
 
@@ -311,7 +311,7 @@ int main(int argc, char** argv) {
         break;
       case 17:
         if (cur.size() < 9) cur.insert(cur.size(), 9 - cur.size(), '*');
-        de9imFilter = cur.c_str();
+        de9imFilter = cur;
         state = 0;
         break;
     }
